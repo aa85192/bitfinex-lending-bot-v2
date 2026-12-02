@@ -1,15 +1,17 @@
 /*
 yarn tsx ./bin/funding-auto-renew-3.ts
 
-程式決定借出利率的邏輯：
-1. 從 funding ticker 取得即時 FRR 與 24 小時最高成交利率（24hHigh），
-   兩者皆與 Bitfinex 網頁顯示的數字一致
-2. 在 FRR 與 24hHigh 兩點之間，用 rank 當作往 24hHigh 靠近的插值比例：
-   targetRate = FRR + rank × (24hHigh − FRR)
-   不設 FRR 下限，行情冷時掛得比 FRR 低才借得出去，避免資金閒置
-3. 夾住在 rateMin ~ rateMax 之間後設定自動出借，天期：
-   - 利率 ≥ FRR：固定 120 天，鎖住這個好價格
-   - 利率 < FRR：用 period 對照表插值取短天期，過幾天就能重新定價
+程式決定借出利率的邏輯（策略 v4）：
+1. 定價錨點是「120 天期市場自己的成交行情」：抓最近 24 小時 p91~p120 天期的 1 分鐘 K 線，
+   以「收盤利率 × 成交量 × 時間權重」算出加權分布，取第 rank 百分位（預設 0.65）當目標利率。
+   不再用 funding ticker 的 24h 最高：那是所有天期混在一起，短天期很常暴衝（近 180 天約一半的日子
+   最高價超過收盤 2 倍），會把掛單利率拉到借不出去的高度。
+   最近 24 小時沒有 120 天成交時，退回用 FRR。
+2. 夾在 rateMin ~ rateMax 之間（rateMax 只當暴衝保險）。
+3. 天期：利率 ≥ longMinRate（預設 8% APR）固定 120 天；低於代表真正的冷行情，改借 shortPeriod（預設 30 天）
+   讓資金早點回來重新定價。不再「低於 FRR 就借 3 天」：短天期市場利率本來就低（2 天約 6%、120 天約 10%），
+   用長天期的價格掛短天期幾乎不會成交。
+4. 可借出金額 ≥ splitThreshold 時拆成多筆、利率階梯掛出（見下方「大額分批出借」）。
 
 不使用 Funding Book：book 上只有未成交的掛單（利率太低沒人借的），不反映真實成交行情。
 */
@@ -125,6 +127,37 @@ function buildRangesBI (
         : (a.high < b.high ? -1 : a.high > b.high ? 1 : 0))
 }
 
+// 單根 K 線成交量權重上限 = 所有 K 線成交量中位數 × 這個倍數，避免單一大戶主導分布
+const CANDLE_VOLUME_CAP_MULTIPLE = 10
+
+// 120 天市場的加權收盤利率分布：以每根 K 線的收盤利率為一點，權重 = 成交量（有上限）× 時間權重，取第 p 百分位。
+// 用收盤而不是 [low, high] 區間：區間法會把一根大量 K 線的成交量平均攤到整個高低區間，
+// 一筆暴衝就能把分布中位數拉到 100% 以上（11/26 實際發生過）。
+// 成交量設上限：12/2 實測一根 K 線 5.5M（當天 50% 成交量）成交在 17.7%，其餘大多在 10~12%，
+// 不設上限時第 65 百分位會被拉到 17.7%；設上限後為 11.5%（FRR 11.44%），較貼近實際能成交的價格。
+export function weightedClosePercentile (
+  candles: Array<{ mts: Date, close: number, volume: number }>,
+  nowTs: number,
+  p: number,
+): number | null {
+  const valid = candles.filter(c => c.close > 0 && c.volume > 0)
+  const sortedVol = _.sortBy(_.map(valid, 'volume'))
+  const medianVol = sortedVol[Math.floor(sortedVol.length / 2)] ?? 0
+  const volCap = medianVol * CANDLE_VOLUME_CAP_MULTIPLE
+  const pts = _.sortBy(
+    valid.map(c => ({ rate: c.close, w: Math.min(c.volume, volCap) * Number(linearTimeWeightBI(+c.mts, nowTs)) / Number(WEIGHT_SCALE) })),
+    'rate',
+  )
+  const total = _.sumBy(pts, 'w')
+  if (pts.length === 0 || !(total > 0)) return null
+  let acc = 0
+  for (const pt of pts) {
+    acc += pt.w
+    if (acc >= total * p) return pt.rate
+  }
+  return pts.at(-1)!.rate
+}
+
 // 二分搜尋（BigInt 版，含 +1n 端點修正）：找出累積加權體積 ≈ totalVol * rank 的利率
 function binarySearchRateBI (
   ranges: RangeEntryBI[],
@@ -171,7 +204,11 @@ const ZodConfigPeriod = z.record(
 const ZodConfigCurrency = z.object({
   amount: z.coerce.number().min(0).default(0),
   reserveAmount: z.coerce.number().min(0).default(0),
-  rank: z.coerce.number().min(0).max(1).default(0.5),
+  // 目標利率 = 120 天市場最近 24h 加權收盤利率分布的第 rank 百分位
+  rank: z.coerce.number().min(0).max(1).default(0.65),
+  // 利率 ≥ longMinRate 借 120 天，低於則借 shortPeriod 天
+  longMinRate: z.coerce.number().min(0).default(0.000219),
+  shortPeriod: z.coerce.number().int().min(2).max(120).default(30),
   rateMax: z.coerce.number().min(RATE_MIN).default(0.01),
   rateMin: z.coerce.number().min(RATE_MIN).default(0.0002),
   period: ZodConfigPeriod,
@@ -274,9 +311,6 @@ export async function main (): Promise<void> {
           frrAmountAvailable: floatFormatDecimal(fundingTicker?.frrAmountAvailable ?? 0, 2),
         })
 
-        if (!(high24h > 0)) {
-          throw new SkipError(`[${currency}] funding ticker has no 24h high, skip.`)
-        }
 
         // 明確鎖定最近 24 小時視窗，避免 `limit: 1440` 跨越超過 24h
         const now = Date.now()
@@ -317,13 +351,12 @@ export async function main (): Promise<void> {
           candleHigh24h: rateStringify(validCandles.length > 0 ? _.maxBy(validCandles, 'high')!.high : 0),
         })
 
-        if (validCandles.length === 0) {
-          throw new SkipError(`[${currency}] No valid candle data in the last 24 hours.`)
+        // 定價：120 天市場最近 24h 加權收盤利率分布的第 rank 百分位；沒有成交時退回 FRR
+        const marketRate = weightedClosePercentile(validCandles, now, cfg1.rank)
+        if (_.isNil(marketRate) && !(frr > 0)) {
+          throw new SkipError(`[${currency}] no 120-day trades in 24h and no FRR, skip.`)
         }
-
-        // 定價：FRR 與 24h 最高成交利率之間，以 rank 當作插值比例（rank 0.5 = 正中間）。
-        // 兩個錨點都取自 funding ticker，與 Bitfinex 網頁顯示的數字一致。
-        const targetRate = frr + cfg1.rank * (high24h - frr)
+        const targetRate = marketRate ?? frr
 
         // === 診斷 log ===
         // 以下百分位分布不參與定價，只用來對照「目標利率落在 120 天市場的哪個位置」
@@ -332,9 +365,6 @@ export async function main (): Promise<void> {
         const totalWeightedVol = weightedRanges.reduce((s, r) => s + r.vol, 0n)
         const totalRawVol = rawRanges.reduce((s, r) => s + r.vol, 0n)
 
-        if (weightedRanges.length === 0 || totalWeightedVol <= 0n) {
-          throw new SkipError(`[${currency}] No traded volume in the last 24 hours.`)
-        }
 
         // 0. 成交量百分位分布（有時間權重）
         const percentiles = [0.1, 0.25, 0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 0.99]
@@ -398,10 +428,8 @@ export async function main (): Promise<void> {
         ymlDump('hourlyRates', hourlyRates)
 
         const finalRate = _.clamp(targetRate, cfg1.rateMin, cfg1.rateMax)
-        // 低於 FRR 代表現在行情差，改用對照表的短天期，過幾天就能重新定價；
-        // 高於 FRR 才值得用 120 天鎖住這個價格。
-        const belowFrr = finalRate < frr
-        const finalPeriod = belowFrr ? rateToPeriod(cfg1.period, finalRate) : LENDING_PERIOD
+        const periodFor = (rate: number): number => rate >= cfg1.longMinRate ? LENDING_PERIOD : cfg1.shortPeriod
+        const finalPeriod = periodFor(finalRate)
 
         // 目標利率落在「實際借出天期」市場成交量的哪個百分位，用來判讀掛得出去的機率
         const targetPercentile = totalWeightedVol > 0n
@@ -417,20 +445,20 @@ export async function main (): Promise<void> {
           : null
 
         ymlDump('pricing', {
-          method: 'frr_high24h_interpolation',
+          method: 'p120_weighted_close_percentile',
           rank: cfg1.rank,
+          marketRate: marketRate != null ? rateStringify(marketRate) : null,
+          source: marketRate != null ? `p${CANDLE_PERIOD.start}~p${CANDLE_PERIOD.end} 24h` : 'FRR fallback (no 120-day trades)',
           frr: rateStringify(frr),
-          high24h: rateStringify(high24h),
+          tickerHigh24h: rateStringify(high24h),
           targetRate,
           targetRateStr: rateStringify(targetRate),
           finalRate,
           finalRateStr: rateStringify(finalRate),
           targetPercentileInMarket: targetPercentile != null ? floatFormatPercent(targetPercentile) : null,
-          belowFrr,
           finalPeriod,
-          periodSource: belowFrr ? 'rateToPeriod (低於 FRR)' : `fixed ${LENDING_PERIOD}d`,
+          periodSource: finalPeriod === LENDING_PERIOD ? `rate ≥ longMinRate ${rateStringify(cfg1.longMinRate)}` : `rate < longMinRate → ${cfg1.shortPeriod}d`,
         })
-        if (belowFrr) loggers.log(`[${currency}] rate ${rateStringify(finalRate)} < FRR ${rateStringify(frr)}, using ${finalPeriod}d from period table`)
 
         const newAutoRenew = trace.newAutoRenew = {
           amount: cfg1.amount,
@@ -515,7 +543,7 @@ export async function main (): Promise<void> {
                 const step = cfg1.ladderSteps > 1 ? i % cfg1.ladderSteps : 0
                 const ratio = cfg1.ladderSteps > 1 ? step / (cfg1.ladderSteps - 1) : 0
                 const rate = floatFloor8(_.clamp(finalRate * (1 + cfg1.ladderSpread * ratio), cfg1.rateMin, cfg1.rateMax))
-                const period = rate >= frr ? LENDING_PERIOD : rateToPeriod(cfg1.period, rate)
+                const period = periodFor(rate)
                 return { amount: chunkAmount, rate, period }
               })
               ymlDump('splitOffers', chunks.map(c => ({ ...c, rateStr: rateStringify(c.rate) })))
