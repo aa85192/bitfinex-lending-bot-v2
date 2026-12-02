@@ -1,0 +1,26 @@
+name: 'Stop lending: fUSD + fUST'
+
+# 關閉自動借出並取消所有未成交掛單（已借出的單照常到期）
+on:
+  workflow_dispatch:
+  push:
+    branches: [ master ]
+    paths: [ '.github/workflows/funding-stop.yml', 'bin/funding-stop.ts' ]
+
+jobs:
+  stop:
+    if: github.repository_owner == 'aa85192'
+    environment: aa85192
+    runs-on: ubuntu-latest
+    env:
+      BITFINEX_API_KEY: ${{ secrets.BITFINEX_API_KEY }}
+      BITFINEX_API_SECRET: ${{ secrets.BITFINEX_API_SECRET }}
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: 'yarn'
+      - run: yarn > /dev/null 2>&1
+      - run: INPUT_CURRENCYS=USD,UST yarn tsx ./bin/funding-stop.ts
