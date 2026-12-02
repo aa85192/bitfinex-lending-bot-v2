@@ -50,6 +50,12 @@ jobs:
             USD:
               amount: 0
               rank: 0.5
+              # 可借出金額 ≥ splitThreshold 時拆成每筆最多 chunkSize 的多筆掛單
+              splitThreshold: 10000
+              chunkSize: 2000
+              # 各筆利率分布在 目標利率 ~ 目標利率×1.1，分 5 階
+              ladderSpread: 0.1
+              ladderSteps: 5
               rateMax: 0.01
               rateMin: 0.0001
               period:
@@ -84,6 +90,12 @@ jobs:
             UST:
               amount: 0
               rank: 0.5
+              # 可借出金額 ≥ splitThreshold 時拆成每筆最多 chunkSize 的多筆掛單
+              splitThreshold: 10000
+              chunkSize: 2000
+              # 各筆利率分布在 目標利率 ~ 目標利率×1.1，分 5 階
+              ladderSpread: 0.1
+              ladderSteps: 5
               rateMax: 0.01
               rateMin: 0.0001
               period:

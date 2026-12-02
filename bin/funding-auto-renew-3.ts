@@ -48,6 +48,8 @@ const TIME_WEIGHT_MIN = Number(TIME_WEIGHT_MIN_BI) / 1e6
 const TIME_WEIGHT_MAX = Number(TIME_WEIGHT_MAX_BI) / 1e6
 // 既有掛單若比目前目標利率高出這個比例，視為行情已走掉的殭屍單，取消後讓它以新利率重掛
 const STALE_OFFER_RATIO = 1.05
+// Bitfinex 單筆放貸掛單最低金額（USD 或等值）
+const OFFER_MIN_AMOUNT = 150
 // 24h 最高成交利率直接取 funding ticker 的 HIGH，與 Bitfinex 網頁顯示的數字一致。
 // K 線僅供診斷 log：天期區間對齊實際借出的 120 天，因為長短天期的行情差很多
 // （實測同一時間 2~30 天中位數 7.27%、91~120 天中位數 11.11%），
@@ -173,6 +175,12 @@ const ZodConfigCurrency = z.object({
   rateMax: z.coerce.number().min(RATE_MIN).default(0.01),
   rateMin: z.coerce.number().min(RATE_MIN).default(0.0002),
   period: ZodConfigPeriod,
+  // 大額分批出借：可借出金額 ≥ splitThreshold 時，拆成每筆最多 chunkSize 的多筆掛單（0 = 不拆，維持原本單一自動掛單）
+  splitThreshold: z.coerce.number().min(0).default(0),
+  chunkSize: z.coerce.number().min(OFFER_MIN_AMOUNT).default(2000),
+  // 利率階梯：各筆利率平均分布在 目標利率 ~ 目標利率 × (1 + ladderSpread)，共 ladderSteps 階
+  ladderSpread: z.coerce.number().min(0).max(1).default(0),
+  ladderSteps: z.coerce.number().int().min(1).max(20).default(1),
 })
 
 const ZodConfig = z.record(z.string(), ZodConfigCurrency).default({})
@@ -241,7 +249,7 @@ export async function main (): Promise<void> {
       })
 
       try {
-        const prevAutoRenew = await nonceRetry(async () => await bitfinex.v2AuthReadFundingAutoStatus({ currency }))
+        let prevAutoRenew = await nonceRetry(async () => await bitfinex.v2AuthReadFundingAutoStatus({ currency }))
         if (_.isNil(prevAutoRenew)) ymlDump('prevAutoRenew', { status: false })
         else {
           ymlDump('prevAutoRenew', {
@@ -431,11 +439,11 @@ export async function main (): Promise<void> {
           rate: finalRate,
         }
 
-        const walletAvailable = (wallets[`funding:${currency}`] as any)?.availableBalance ?? 0
+        let walletAvailable = (wallets[`funding:${currency}`] as any)?.availableBalance ?? 0
 
         // 循序呼叫避免 nonce 衝突：需要已借出與掛單中的金額，才能算出扣除保留金額後可自動借出的上限
         const creditsRaw = await nonceRetry(async () => await bitfinex.v2AuthReadFundingCredits({ currency }))
-        const orders = await nonceRetry(async () => await bitfinex.v2AuthReadFundingOffers({ currency }))
+        let orders = await nonceRetry(async () => await bitfinex.v2AuthReadFundingOffers({ currency }))
         const creditsForCalc = trace.creditsForCalc = _.chain(creditsRaw)
           .filter(({ side }) => side === 1)
           .map(credit => _.pick(credit, ['id', 'amount', 'rate', 'period', 'mtsOpening']))
@@ -463,6 +471,71 @@ export async function main (): Promise<void> {
           totalAmount: floatFormatDecimal(totalAmount, 3),
           reserveHold,
         })
+
+        // 利率階梯最上層的利率；殭屍掛單判斷要以它為準，避免把剛掛的高階單當成殭屍單取消
+        const ladderTopRate = finalRate * (1 + (cfg1.ladderSteps > 1 ? cfg1.ladderSpread : 0))
+
+        // === 大額分批出借 ===
+        // 一次把大筆資金整筆借出，容易整筆鎖在當下的低利率，或好利率的大單被借款人提早還款。
+        // 拆成多筆、利率呈階梯分布，分散給不同借款人、在不同時間到期，降低這兩種風險。
+        // Bitfinex 自動借出（auto-renew）只會把可用餘額整筆掛成一張單，所以大額時先停用它，
+        // 由程式手動掛出多筆，最後再啟用 auto-renew 接手到期歸還的小額資金。
+        if (!reserveHold && cfg1.splitThreshold > 0) {
+          // 會被取消後重新拆分的掛單：殭屍單（利率太高）＋ 大額單（例如 auto-renew 在兩次執行之間把歸還資金整筆掛出）
+          const reofferOffers = orders.filter((o: any) => o.rate > ladderTopRate * STALE_OFFER_RATIO || o.amount > cfg1.splitThreshold)
+          const lendableEstimate = walletAvailable + _.sumBy(reofferOffers, 'amount') - cfg1.reserveAmount
+          ymlDump('split', {
+            splitThreshold: cfg1.splitThreshold,
+            chunkSize: cfg1.chunkSize,
+            lendableEstimate: floatFormatDecimal(lendableEstimate, 2),
+            reofferOffers: reofferOffers.length,
+          })
+          if (lendableEstimate >= cfg1.splitThreshold) {
+            // 先停用 auto-renew，否則取消掛單後 Bitfinex 會立刻把資金整筆掛出
+            if (!_.isNil(prevAutoRenew)) {
+              await nonceRetry(async () => await bitfinex.v2AuthWriteFundingAuto({ currency, status: 0 }))
+              prevAutoRenew = null
+              await scheduler.wait(1000)
+            }
+            for (const offer of reofferOffers) {
+              await nonceRetry(async () => await rest.cancelFundingOffer({ id: offer.id }))
+                .then(() => loggers.log(`Cancelled offer ${offer.id} for re-split: ${floatFormatDecimal(offer.amount, 2)} @ ${rateStringify(offer.rate)}`))
+                .catch((err: any) => loggers.error([_.set(err, 'data.reofferOffer', offer)]))
+              await scheduler.wait(1000)
+            }
+            orders = await nonceRetry(async () => await bitfinex.v2AuthReadFundingOffers({ currency }))
+            const freshWallets = await nonceRetry(async () => await bitfinex.v2AuthReadWallets())
+            walletAvailable = (_.find(freshWallets, { type: 'funding', currency }) as any)?.availableBalance ?? 0
+
+            const lendable = floatFloor8(walletAvailable - cfg1.reserveAmount)
+            const chunkCount = Math.ceil(lendable / cfg1.chunkSize)
+            const chunkAmount = floatFloor8(lendable / chunkCount)
+            if (chunkCount > 0 && chunkAmount >= OFFER_MIN_AMOUNT) {
+              const chunks = _.times(chunkCount, i => {
+                const step = cfg1.ladderSteps > 1 ? i % cfg1.ladderSteps : 0
+                const ratio = cfg1.ladderSteps > 1 ? step / (cfg1.ladderSteps - 1) : 0
+                const rate = floatFloor8(_.clamp(finalRate * (1 + cfg1.ladderSpread * ratio), cfg1.rateMin, cfg1.rateMax))
+                const period = rate >= frr ? LENDING_PERIOD : rateToPeriod(cfg1.period, rate)
+                return { amount: chunkAmount, rate, period }
+              })
+              ymlDump('splitOffers', chunks.map(c => ({ ...c, rateStr: rateStringify(c.rate) })))
+              for (const chunk of chunks) {
+                await nonceRetry(async () => await rest._makeAuthRequest('/auth/w/funding/offer/submit', {
+                  type: 'LIMIT',
+                  symbol: `f${currency}`,
+                  amount: chunk.amount.toFixed(8),
+                  rate: chunk.rate.toFixed(8),
+                  period: chunk.period,
+                  flags: 0,
+                }))
+                  .then(() => loggers.log(`Submitted offer ${floatFormatDecimal(chunk.amount, 2)} @ ${rateStringify(chunk.rate)} ${chunk.period}d`))
+                  .catch((err: any) => loggers.error([_.set(err, 'data.chunk', chunk)]))
+                await scheduler.wait(1000)
+              }
+              walletAvailable = 0
+            }
+          }
+        }
 
         const settingsChanged = !reserveHold && !_.isMatch(prevAutoRenew ?? {}, newAutoRenew)
 
@@ -501,7 +574,7 @@ export async function main (): Promise<void> {
         // 殭屍掛單：Bitfinex 的 auto-renew 只影響「之後新掛的單」，既有掛單會永遠保留原利率。
         // 行情下跌後那些單就卡在市場外永遠不會成交，所以主動取消，讓資金回到可用餘額重新掛出。
         if (!reserveHold) {
-          const staleOffers = orders.filter((o: any) => o.rate > finalRate * STALE_OFFER_RATIO)
+          const staleOffers = orders.filter((o: any) => o.rate > ladderTopRate * STALE_OFFER_RATIO)
           if (staleOffers.length > 0) {
             ymlDump('staleOffers', staleOffers.map((o: any) => ({
               id: o.id,
