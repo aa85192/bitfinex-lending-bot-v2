@@ -34,6 +34,8 @@ function fmtRemaining(deadline: Date, now: Date): string {
   const totalMinutes = Math.floor(diff / 60000)
   const hours = Math.floor(totalMinutes / 60)
   const minutes = totalMinutes % 60
+  // 超過 2 天改用「天 + 小時」，避免出現「2649 小時」這種難讀的數字
+  if (hours >= 48) return `${Math.floor(hours / 24)} 天 ${hours % 24} 小時`
   return hours === 0 ? `${minutes} 分` : `${hours} 小時 ${minutes} 分`
 }
 
@@ -51,7 +53,7 @@ export default function CreditsTable({ credits }: CreditsTableProps) {
 
   return (
     <div className="card p-0 overflow-hidden">
-      <div className="px-6 py-4 border-b border-gray-100">
+      <div className="px-4 sm:px-6 py-4 border-b border-gray-100">
         <h2 className="text-sm font-medium text-gray-700">
           出借明細
           <span className="ml-2 text-xs font-normal text-gray-400">
@@ -59,7 +61,36 @@ export default function CreditsTable({ credits }: CreditsTableProps) {
           </span>
         </h2>
       </div>
-      <div className="overflow-x-auto">
+      {/* 手機：卡片式清單 */}
+      <div className="sm:hidden divide-y divide-gray-50">
+        {credits.length === 0 ? (
+          <p className="px-4 py-8 text-center text-gray-400 text-sm">目前無出借中訂單</p>
+        ) : (
+          credits.map(c => {
+            const deadline = getDeadline(c.mtsOpening, c.period)
+            const remainingText = fmtRemaining(deadline, now)
+            return (
+              <div key={c.id} className="px-4 py-3.5">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-base font-semibold tabular-nums text-gray-900">{c.amount.toFixed(2)}</span>
+                  <span className="text-base font-semibold tabular-nums text-emerald-600">{(c.rate * 365 * 100).toFixed(2)}%</span>
+                </div>
+                <div className="mt-1 flex justify-between text-xs text-gray-400 tabular-nums">
+                  <span>{fmtDate(c.mtsOpening)} 起 · {c.period} 天</span>
+                  <span>日 {(c.rate * 100).toFixed(4)}%</span>
+                </div>
+                <div className="mt-0.5 flex justify-between text-xs tabular-nums">
+                  <span className="text-gray-400">到期 {fmtDeadline(deadline)}</span>
+                  <span className={remainingText === '歸還中' ? 'text-amber-500 font-medium' : 'text-gray-500'}>{remainingText}</span>
+                </div>
+              </div>
+            )
+          })
+        )}
+      </div>
+
+      {/* 平板以上：表格 */}
+      <div className="hidden sm:block overflow-x-auto">
         <table className="w-full text-sm whitespace-nowrap">
           <thead>
             <tr className="bg-gray-50">

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import {
   ComposedChart, Bar,
   XAxis, YAxis, CartesianGrid, Tooltip,
@@ -140,6 +140,19 @@ function aggregateRecords (records: HistoryRecord[], grouping: Grouping, current
     })
 }
 
+/** 手機寬度時 X 軸刻度要少一點，否則日期標籤會擠在一起 */
+function useIsMobile (): boolean {
+  const [isMobile, setIsMobile] = useState(false)
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 639px)')
+    const update = () => setIsMobile(mq.matches)
+    update()
+    mq.addEventListener('change', update)
+    return () => mq.removeEventListener('change', update)
+  }, [])
+  return isMobile
+}
+
 function tickInterval (count: number, isMobile: boolean) {
   const maxTicks = isMobile ? 6 : 14
   return count <= maxTicks ? 0 : Math.ceil(count / maxTicks) - 1
@@ -266,7 +279,8 @@ export default function LendingCharts ({ records, loading, currency, currentTota
 
   // 傳入 currentTotalAmount 給彙整函數
   const data = useMemo(() => aggregateRecords(filtered, grouping, currentTotalAmount), [filtered, grouping, currentTotalAmount])
-  const interval = useMemo(() => tickInterval(data.length, false), [data.length])
+  const isMobile = useIsMobile()
+  const interval = useMemo(() => tickInterval(data.length, isMobile), [data.length, isMobile])
   const axisStyle = { fontSize: 11, fill: '#9ca3af' }
 
   if (loading) {

@@ -68,7 +68,7 @@ export default function OffersTable ({ offers }: OffersTableProps) {
 
   return (
     <div className="card p-0 overflow-hidden">
-      <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
+      <div className="px-4 sm:px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
         <h2 className="text-sm font-medium text-gray-700">
           掛單中
           <span className="ml-2 text-xs font-normal text-gray-400">
@@ -78,13 +78,23 @@ export default function OffersTable ({ offers }: OffersTableProps) {
         {offers.length > 0 && (
           <button
             onClick={() => setExpanded(v => !v)}
-            className="text-xs text-gray-400 hover:text-emerald-600 transition-colors"
+            className="text-xs text-gray-400 hover:text-emerald-600 transition-colors py-1 -my-1 shrink-0"
           >
             {expanded ? '收合明細' : '展開明細'}
           </button>
         )}
       </div>
-      <div className="overflow-x-auto">
+      {/* 手機：卡片式清單 */}
+      <div className="sm:hidden divide-y divide-gray-50">
+        {offers.length === 0 ? (
+          <p className="px-4 py-8 text-center text-gray-400 text-sm">目前無掛單</p>
+        ) : (
+          tiers.map(t => <TierMobile key={t.key} tier={t} total={total} now={now} expanded={expanded} />)
+        )}
+      </div>
+
+      {/* 平板以上：表格 */}
+      <div className="hidden sm:block overflow-x-auto">
         <table className="w-full text-sm whitespace-nowrap">
           <thead>
             <tr className="bg-gray-50">
@@ -112,6 +122,39 @@ export default function OffersTable ({ offers }: OffersTableProps) {
           </tbody>
         </table>
       </div>
+    </div>
+  )
+}
+
+function TierMobile ({ tier, total, now, expanded }: { tier: Tier, total: number, now: Date, expanded: boolean }) {
+  const share = total > 0 ? (tier.amount / total) * 100 : 0
+  return (
+    <div className="px-4 py-3.5">
+      <div className="flex items-baseline justify-between gap-3">
+        <div className="flex items-baseline gap-2">
+          <span className="text-base font-semibold tabular-nums text-sky-600">{(tier.rate * 365 * 100).toFixed(2)}%</span>
+          <span className="text-xs text-gray-400 tabular-nums">{tier.period} 天 · {tier.count} 筆</span>
+        </div>
+        <span className="text-sm font-medium tabular-nums text-gray-900">{tier.amount.toFixed(2)}</span>
+      </div>
+      <div className="mt-2 flex items-center gap-2 text-xs text-gray-400">
+        <div className="flex-1 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+          <div className="h-full bg-sky-400" style={{ width: `${share}%` }} />
+        </div>
+        <span className="tabular-nums w-11 text-right">{share.toFixed(1)}%</span>
+        <span className="tabular-nums">已掛 {fmtAge(tier.oldest, now)}</span>
+      </div>
+      {expanded && (
+        <ul className="mt-2 space-y-1 text-xs">
+          {tier.offers.map(o => (
+            <li key={o.id} className="flex justify-between text-gray-400 tabular-nums">
+              <span>#{o.id}</span>
+              <span className="text-gray-600">{o.amount.toFixed(2)}</span>
+              <span>{fmtAge(o.mtsCreate, now)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }

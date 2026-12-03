@@ -25,7 +25,7 @@ import { readFileSync } from 'node:fs'
 import { scheduler } from 'node:timers/promises'
 import * as url from 'node:url'
 import { z } from 'zod'
-import { getFundingTicker, rest, withNonceRetry as withNonceRetryRaw } from '../lib/bitfinex.mjs'
+import { getFundingTicker, keyPermissions, rest, withNonceRetry as withNonceRetryRaw } from '../lib/bitfinex.mjs'
 import { dayjs } from '../lib/dayjs.mjs'
 import { floatFloor8, floatFormatDecimal, floatFormatPercent, floatIsEqual, parseYaml, progressPercent, rateStringify } from '../lib/helper.mjs'
 import { createLoggersByUrl, ymlStringify } from '../lib/logger.mjs'
@@ -291,6 +291,16 @@ export async function main (): Promise<void> {
     githubSha: process.env.GITHUB_SHA ?? null,
     node: process.version,
   })
+
+  // 資安檢查：放貸機器人只需要讀取與放貸權限。API key 若有「提領」權限，一旦外洩（例如 repo 程式被竄改、
+  // GitHub token 外洩）就能把資金提走，所以每次執行都檢查並警告，請到 Bitfinex 關閉該權限。
+  const perms: Record<string, { read?: boolean, write?: boolean }> | null = await nonceRetry(async () => await keyPermissions()).catch(() => null)
+  ymlDump('keyPermissions', perms)
+  if (perms?.withdraw?.write === true) {
+    const msg = '⚠️ Bitfinex API key 開啟了「提領（Withdraw）」權限，放貸機器人不需要此權限，請到 Bitfinex API 設定關閉'
+    loggers.error(msg)
+    if (notifyEnabled) await telegram.sendMessage({ text: msg }).catch(err => loggers.error([err]))
+  }
 
   const cfg = ZodConfig.parse(parseYaml(getenv('INPUT_AUTO_RENEW_3', '')))
 

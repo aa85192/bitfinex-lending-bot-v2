@@ -91,7 +91,7 @@ export default function ReserveAmountCard ({ currency }: ReserveAmountCardProps)
               value={draft}
               onChange={e => setDraft(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && save()}
-              className="flex-1 text-sm border border-gray-200 rounded-md px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-emerald-400"
+              className="flex-1 min-w-0 text-sm border border-gray-200 rounded-md px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-emerald-400"
             />
             <button
               onClick={save}
