@@ -2,11 +2,11 @@ name: 'WTKuo auto-renew-3: fUSD + fUST'
 
 on:
   workflow_dispatch:
-  # 暫停放貸中：排程已關閉，改策略後再恢復
-  # schedule:
-  #   # timezone: UTC
-  #   # 避開整點時間，因為有可能會有時間上的延誤
-  #   - cron: '6-56/10 * * * *'
+  # GitHub 排程常被節流延誤，當作 cron-job.org（workflow_dispatch）的備援
+  schedule:
+    # timezone: UTC
+    # 避開整點時間，因為有可能會有時間上的延誤
+    - cron: '6-56/10 * * * *'
 
 # 避免 cron-job.org 觸發與 GitHub 排程同時執行
 concurrency:
