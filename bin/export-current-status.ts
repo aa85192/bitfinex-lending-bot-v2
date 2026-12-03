@@ -31,9 +31,9 @@ async function main (): Promise<void> {
   const apiKey = getenv('BITFINEX_API_KEY')
   if (!apiKey) throw new Error('BITFINEX_API_KEY 未設定')
 
-  const currencys = getenv('INPUT_CURRENCYS', 'USD,UST')
+  const currencys = (getenv('INPUT_CURRENCYS', 'USD,UST') as string)
     .split(',')
-    .map(s => s.trim().toUpperCase())
+    .map((s: string) => s.trim().toUpperCase())
     .filter(Boolean)
 
   if (currencys.length === 0) throw new Error('INPUT_CURRENCYS 未設定')

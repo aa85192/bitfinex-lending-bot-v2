@@ -22,11 +22,8 @@ interface ChartPoint {
   aprBottomRender: number    // 底部渲染高度 (受安全閥保護)
   aprTopRender: number       // 頂部差額高度
 
-  // 資金利用率 (Util)
-  utilHistorical: number     // 借出當下的利用率 (總高度，不固定)
-  utilDilutedTrue: number    // 綜合換算真實值 (以目前本金計算)
-  utilBottomRender: number   // 底部渲染高度 (受安全閥保護)
-  utilTopRender: number      // 頂部差額高度
+  // 資金利用率 (Util)：借出當下的利用率
+  utilHistorical: number
 }
 
 function toISO (d: Date) { return d.toISOString().slice(0, 10) }
@@ -48,17 +45,10 @@ function aggregateRecords (records: HistoryRecord[], grouping: Grouping, current
 
   if (grouping === 'day') {
     return records.map(r => {
-      // API 紀錄的投資本金與實際借出額
-      const histInv = (r as any).investment || 0;
-      const histLentAmount = (histInv * r.utilization) / 100;
-
       // === 1. 放貸年化邏輯 ===
       const aprHistorical = r.apr1 || 0; // (1) 借出當下的換算apy(以成交當天帳戶總共可用資金計算)
       const aprDiluted = (r.interest * 365 * 100) / safeTotal; // (2) 綜合換算apy(以目前帳戶總共可用資金計算)
 
-      // === 2. 資金利用率邏輯 ===
-      const utilHistorical = r.utilization || 0; // (1) 借出當下的資金利用率 (決定整根柱子總高度)
-      const utilDiluted = (histLentAmount / safeTotal) * 100; // (2) 綜合換算資金利用率（以全部目前資金當分母）
 
       return {
         date: r.date,
@@ -71,11 +61,7 @@ function aggregateRecords (records: HistoryRecord[], grouping: Grouping, current
         aprBottomRender: Math.min(aprHistorical, aprDiluted),
         aprTopRender: Math.max(0, aprHistorical - aprDiluted),
 
-        utilHistorical,
-        utilDilutedTrue: utilDiluted,
-        // 安全閥：同上
-        utilBottomRender: Math.min(utilHistorical, utilDiluted),
-        utilTopRender: Math.max(0, utilHistorical - utilDiluted),
+        utilHistorical: r.utilization || 0,
       }
     })
   }
@@ -103,8 +89,8 @@ function aggregateRecords (records: HistoryRecord[], grouping: Grouping, current
     }
     const g = (groups[key] ??= { date: key, label, interest: 0, investment: 0, lentAmount: 0, n: 0 })
     
-    const histInv = (r as any).investment || 0;
-    const histLentAmount = (histInv * r.utilization) / 100;
+    const histInv = r.investment || 0
+    const histLentAmount = (histInv * r.utilization) / 100
 
     g.interest += r.interest
     g.investment += histInv
@@ -120,7 +106,6 @@ function aggregateRecords (records: HistoryRecord[], grouping: Grouping, current
       const avgAprHist = g.investment > 0 ? (g.interest * 365 * 100) / g.investment : 0
       const avgAprDil = g.n > 0 ? (g.interest * 365 * 100) / (safeTotal * g.n) : 0
       const avgUtilHist = g.investment > 0 ? (g.lentAmount * 100) / g.investment : 0
-      const avgUtilDil = g.n > 0 ? (g.lentAmount * 100) / (safeTotal * g.n) : 0
 
       return {
         date: g.date,
@@ -133,9 +118,6 @@ function aggregateRecords (records: HistoryRecord[], grouping: Grouping, current
         aprTopRender: Math.max(0, avgAprHist - avgAprDil),
 
         utilHistorical: avgUtilHist,
-        utilDilutedTrue: avgUtilDil,
-        utilBottomRender: Math.min(avgUtilHist, avgUtilDil),
-        utilTopRender: Math.max(0, avgUtilHist - avgUtilDil),
       }
     })
 }

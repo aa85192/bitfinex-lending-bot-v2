@@ -42,8 +42,9 @@ jobs:
         env:
           # 保留金額（reserveAmount）改在 config/reserve-amount.json 設定，可透過 webapp 編輯，不寫在這裡
           # 定價與天期規則見 bin/funding-auto-renew-3.ts 開頭說明（策略 v4）
+          # UST 與 USD 共用同一組設定（YAML anchor）；要分開調整時把 `UST: *default` 換成完整設定
           INPUT_AUTO_RENEW_3: |
-            USD:
+            USD: &default
               amount: 0
               # 單筆掛單（小額、auto-renew）利率 = 120 天市場最近 24h 加權收盤利率分布的第 rank 百分位
               rank: 0.85
@@ -61,23 +62,13 @@ jobs:
                 - { rank: 0.90, weight: 0.3 }
                 - { rank: 0.85, weight: 0.3 }
                 - { rank: 0.70, weight: 0.4 }
-            UST:
-              amount: 0
-              rank: 0.85
-              rateMin: 0.0001
-              rateMax: 0.0006
-              longMinRate: 0.000219
-              shortPeriod: 30
-              splitThreshold: 10000
-              chunkSize: 2000
-              ladder:
-                - { rank: 0.90, weight: 0.3 }
-                - { rank: 0.85, weight: 0.3 }
-                - { rank: 0.70, weight: 0.4 }
+            UST: *default
         run: |
           set -ex
           yarn > /dev/null 2>&1
           yarn lint
+          # 策略單元測試沒過就不執行，避免錯誤的定價邏輯動到真實資金
+          yarn test
           ok=0
           fail=0
           for i in $(seq 1 "$LOOP_COUNT"); do

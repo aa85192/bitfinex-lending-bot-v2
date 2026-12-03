@@ -17,10 +17,9 @@ import { z } from 'zod'
 import { dayjs } from '../lib/dayjs.mjs'
 import { floatFormatDecimal } from '../lib/helper.mjs'
 import { createLoggersByUrl } from '../lib/logger.mjs'
+import { dailyLentAmount } from '../lib/utilization.ts'
 import * as telegram from '../lib/telegram.mjs'
 import Papa from 'papaparse'
-
-const MS_PER_DAY = 24 * 60 * 60 * 1000
 
 const loggers = createLoggersByUrl(import.meta.url)
 const filename = new URL(import.meta.url).pathname.replace(/^.*?([^/\\]+)\.[^.]+$/, '$1')
@@ -81,7 +80,7 @@ export async function main (): Promise<void> {
 
     const stats: Record<string, any> = {}
     let [dateMax, dateMin]: any[] = [null, null]
-    const tplStat = date => ({ date, interest: 0, balance: null, investment: null, utilization: 0, dpr: 0, apr1: 0, apr7: 0, apr30: 0, apr365: 0 })
+    const tplStat = (date: string) => ({ date, interest: 0, balance: null, investment: null, utilization: 0, dpr: 0, apr1: 0, apr7: 0, apr30: 0, apr365: 0 })
     for (const payment of payments) {
       const date1 = dayjs(payment.mts).format('YYYY-MM-DD')
       dateMax = _.max([dateMax ?? date1, date1])
@@ -143,7 +142,7 @@ export async function main (): Promise<void> {
     )
     await writeFile(
       new URL(`${currency}.csv`, outdir),
-      Papa.unparse(_.values(stats), { headers: true }),
+      Papa.unparse(_.values(stats), { header: true }),
     )
   }
 
@@ -160,35 +159,11 @@ async function calcUtilizationByDate (currency: string): Promise<Record<string, 
     const histCredits = await bitfinex.v2AuthReadFundingCreditsHist({ currency, limit: 500 })
     const activeCredits = await bitfinex.v2AuthReadFundingCredits({ currency })
 
-    const now = Date.now()
-    const credits = [
+    const now = new Date()
+    return dailyLentAmount([
       ...histCredits,
-      ...activeCredits.map(c => ({ ...c, mtsUpdate: new Date(now) })),
-    ]
-    const results: Record<string, number> = {}
-
-    for (const credit of credits) {
-      if (credit.side !== 1) continue // only lend side
-      const amount = Math.abs(credit.amount)
-      if (amount <= 0) continue
-
-      const openedAt = dayjs(credit.mtsOpening)
-      const closedAt = dayjs(credit.mtsUpdate)
-      if (!openedAt.isValid() || !closedAt.isValid() || !closedAt.isAfter(openedAt)) continue
-
-      for (let dayStart = openedAt.startOf('day'); dayStart.isBefore(closedAt); dayStart = dayStart.add(1, 'day')) {
-        const dayEnd = dayStart.add(1, 'day')
-        const overlapStart = Math.max(dayStart.valueOf(), openedAt.valueOf())
-        const overlapEnd = Math.min(dayEnd.valueOf(), closedAt.valueOf())
-        if (overlapEnd <= overlapStart) continue
-
-        const date = dayStart.format('YYYY-MM-DD')
-        const amountByDay = amount * (overlapEnd - overlapStart) / MS_PER_DAY
-        results[date] = _.round((results[date] ?? 0) + amountByDay, 8)
-      }
-    }
-
-    return results
+      ...activeCredits.map(c => ({ ...c, mtsUpdate: now })),
+    ])
   } catch (err) {
     loggers.error(inspect(err))
     return {}
