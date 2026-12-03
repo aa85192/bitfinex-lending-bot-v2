@@ -7,6 +7,7 @@ import SplitMetricCard from '@/components/SplitMetricCard'
 import AutoRenewCard from '@/components/AutoRenewCard'
 import ReserveAmountCard from '@/components/ReserveAmountCard'
 import CreditsTable from '@/components/CreditsTable'
+import OffersTable from '@/components/OffersTable'
 import LendingCharts from '@/components/LendingCharts'
 import GithubActionsPanel from '@/components/GithubActionsPanel'
 import type { HistoryRecord } from '@/components/HistoryTable'
@@ -18,7 +19,7 @@ const HISTORY_BASE = 'https://aa85192.github.io/bitfinex-lending-bot-v2/funding-
 export interface StatusData {
   wallet: { balance: number; availableBalance?: number }
   credits: Array<{ id: number; amount: number; rate: number; period: number; mtsOpening: string; mtsLastPayout: string | null }>
-  offers: Array<{ id: number; amount: number; rate: number; period: number }>
+  offers: Array<{ id: number; amount: number; rate: number; period: number; mtsCreate?: string | null }>
   autoRenew: { rate: number; period: number; amount: number } | null
   /** 美元兌台幣匯率，由匯出腳本抓取；來源不可用時為 null（舊資料則沒有此欄位） */
   twdRate?: { rate: number; source: string; fetchedAt: string } | null
@@ -254,7 +255,10 @@ export default function StatusPage () {
               ))}
             </div>
           ) : (
-            <CreditsTable credits={data?.credits ?? []} />
+            <div className="space-y-4">
+              <OffersTable offers={data?.offers ?? []} />
+              <CreditsTable credits={data?.credits ?? []} />
+            </div>
           )}
         </div>
       </div>

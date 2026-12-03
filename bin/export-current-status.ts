@@ -88,6 +88,7 @@ async function main (): Promise<void> {
         amount: Math.abs(o.amount),
         rate: o.rate,
         period: o.period,
+        mtsCreate: toIso(o.mtsCreate),
       }))
 
       // 投資總額用 Bitfinex 真實總餘額（wallet.balance），可用餘額用真實 availableBalance，
