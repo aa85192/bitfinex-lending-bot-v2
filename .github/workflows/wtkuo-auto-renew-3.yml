@@ -54,8 +54,8 @@ jobs:
           INPUT_AUTO_RENEW_3: |
             USD:
               amount: 0
-              # 目標利率 = 120 天市場最近 24h 加權收盤利率分布的第 rank 百分位
-              rank: 0.65
+              # 單筆掛單（小額、auto-renew）利率 = 120 天市場最近 24h 加權收盤利率分布的第 rank 百分位
+              rank: 0.85
               rateMin: 0.0001
               # 暴衝保險：約 22% APR，正常行情碰不到
               rateMax: 0.0006
@@ -65,20 +65,24 @@ jobs:
               # 可借出金額 ≥ splitThreshold 時拆成每筆最多 chunkSize 的多筆掛單
               splitThreshold: 10000
               chunkSize: 2000
-              # 各筆利率分布在 目標利率 ~ 目標利率×1.1，分 5 階
-              ladderSpread: 0.1
-              ladderSteps: 5
+              # 分批時的利率階梯（金額比例 高 30% / 中 30% / 低 40%）
+              ladder:
+                - { rank: 0.90, weight: 0.3 }
+                - { rank: 0.85, weight: 0.3 }
+                - { rank: 0.70, weight: 0.4 }
             UST:
               amount: 0
-              rank: 0.65
+              rank: 0.85
               rateMin: 0.0001
               rateMax: 0.0006
               longMinRate: 0.000219
               shortPeriod: 30
               splitThreshold: 10000
               chunkSize: 2000
-              ladderSpread: 0.1
-              ladderSteps: 5
+              ladder:
+                - { rank: 0.90, weight: 0.3 }
+                - { rank: 0.85, weight: 0.3 }
+                - { rank: 0.70, weight: 0.4 }
         run: |
           set -ex
           yarn > /dev/null 2>&1

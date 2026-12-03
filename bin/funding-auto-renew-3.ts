@@ -158,6 +158,34 @@ export function weightedClosePercentile (
   return pts.at(-1)!.rate
 }
 
+// 依各階比例把可借出金額分配到各階，再把每階拆成每筆最多 chunkSize 的掛單。
+// 不足最低掛單金額的階併入利率最低的那一階（最容易成交）。
+export function buildLadderChunks (
+  lendable: number,
+  tiers: Array<{ rate: number, weight: number }>,
+  chunkSize: number,
+  minAmount: number = OFFER_MIN_AMOUNT,
+): Array<{ amount: number, rate: number }> {
+  if (!(lendable >= minAmount) || tiers.length === 0) return []
+  const sorted = _.sortBy(tiers, 'rate')
+  const totalWeight = _.sumBy(sorted, 'weight')
+  const amounts = sorted.map(t => lendable * t.weight / totalWeight)
+  for (let i = amounts.length - 1; i > 0; i--) {
+    if (amounts[i] < minAmount) {
+      amounts[0] += amounts[i]
+      amounts[i] = 0
+    }
+  }
+  const chunks: Array<{ amount: number, rate: number }> = []
+  sorted.forEach((t, i) => {
+    if (amounts[i] < minAmount) return
+    const n = Math.ceil(amounts[i] / chunkSize)
+    const amount = floatFloor8(amounts[i] / n)
+    for (let j = 0; j < n; j++) chunks.push({ amount, rate: t.rate })
+  })
+  return chunks
+}
+
 // 二分搜尋（BigInt 版，含 +1n 端點修正）：找出累積加權體積 ≈ totalVol * rank 的利率
 function binarySearchRateBI (
   ranges: RangeEntryBI[],
@@ -215,9 +243,12 @@ const ZodConfigCurrency = z.object({
   // 大額分批出借：可借出金額 ≥ splitThreshold 時，拆成每筆最多 chunkSize 的多筆掛單（0 = 不拆，維持原本單一自動掛單）
   splitThreshold: z.coerce.number().min(0).default(0),
   chunkSize: z.coerce.number().min(OFFER_MIN_AMOUNT).default(2000),
-  // 利率階梯：各筆利率平均分布在 目標利率 ~ 目標利率 × (1 + ladderSpread)，共 ladderSteps 階
-  ladderSpread: z.coerce.number().min(0).max(1).default(0),
-  ladderSteps: z.coerce.number().int().min(1).max(20).default(1),
+  // 利率階梯：每階 = 120 天市場分布的第 rank 百分位，weight = 該階佔分批金額的比例（會自動正規化）
+  // 未設定時只有一階，即主目標利率 rank
+  ladder: z.array(z.object({
+    rank: z.coerce.number().min(0).max(1),
+    weight: z.coerce.number().positive(),
+  })).default([]),
 })
 
 const ZodConfig = z.record(z.string(), ZodConfigCurrency).default({})
@@ -501,7 +532,11 @@ export async function main (): Promise<void> {
         })
 
         // 利率階梯最上層的利率；殭屍掛單判斷要以它為準，避免把剛掛的高階單當成殭屍單取消
-        const ladderTopRate = finalRate * (1 + (cfg1.ladderSteps > 1 ? cfg1.ladderSpread : 0))
+        const clampRate = (r: number): number => floatFloor8(_.clamp(r, cfg1.rateMin, cfg1.rateMax))
+        const ladderTiers = (cfg1.ladder.length > 0 ? cfg1.ladder : [{ rank: cfg1.rank, weight: 1 }])
+          .map(t => ({ ...t, rate: clampRate(weightedClosePercentile(validCandles, now, t.rank) ?? frr) }))
+        ymlDump('ladderTiers', ladderTiers.map(t => ({ rank: t.rank, weight: t.weight, rate: rateStringify(t.rate) })))
+        const ladderTopRate = _.max([finalRate, ..._.map(ladderTiers, 'rate')])!
 
         // === 大額分批出借 ===
         // 一次把大筆資金整筆借出，容易整筆鎖在當下的低利率，或好利率的大單被借款人提早還款。
@@ -536,16 +571,9 @@ export async function main (): Promise<void> {
             walletAvailable = (_.find(freshWallets, { type: 'funding', currency }) as any)?.availableBalance ?? 0
 
             const lendable = floatFloor8(walletAvailable - cfg1.reserveAmount)
-            const chunkCount = Math.ceil(lendable / cfg1.chunkSize)
-            const chunkAmount = floatFloor8(lendable / chunkCount)
-            if (chunkCount > 0 && chunkAmount >= OFFER_MIN_AMOUNT) {
-              const chunks = _.times(chunkCount, i => {
-                const step = cfg1.ladderSteps > 1 ? i % cfg1.ladderSteps : 0
-                const ratio = cfg1.ladderSteps > 1 ? step / (cfg1.ladderSteps - 1) : 0
-                const rate = floatFloor8(_.clamp(finalRate * (1 + cfg1.ladderSpread * ratio), cfg1.rateMin, cfg1.rateMax))
-                const period = periodFor(rate)
-                return { amount: chunkAmount, rate, period }
-              })
+            const chunks = buildLadderChunks(lendable, ladderTiers, cfg1.chunkSize)
+              .map(c => ({ ...c, period: periodFor(c.rate) }))
+            if (chunks.length > 0) {
               ymlDump('splitOffers', chunks.map(c => ({ ...c, rateStr: rateStringify(c.rate) })))
               for (const chunk of chunks) {
                 await nonceRetry(async () => await rest._makeAuthRequest('/auth/w/funding/offer/submit', {
