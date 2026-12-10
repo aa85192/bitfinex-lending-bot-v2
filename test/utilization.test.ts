@@ -17,6 +17,26 @@ describe('effectiveIntervals', () => {
     ])
   })
 
+  it('換 id：id 差距大、開始時間金額相同的紀錄接續計算（實際資料 463177524 → 470162278）', () => {
+    const credits = [
+      { ...base, id: 463177524, amount: 40162.04, mtsOpening: D('2026-08-04T16:43:00'), mtsUpdate: D('2026-11-30T21:27:00') },
+      { ...base, id: 470162278, amount: 40162.04, mtsOpening: D('2026-08-04T16:43:00'), mtsUpdate: D('2026-12-02T09:11:00') },
+    ]
+    const iv = effectiveIntervals(credits)
+    assert.equal(iv.length, 2)
+    const total = iv.reduce((s, i) => s + (i.end - i.start), 0)
+    assert.equal(total, +D('2026-12-02T09:11:00') - +D('2026-08-04T16:43:00')) // 整段只算一次，沒有重疊
+  })
+
+  it('同時成交的連號等額拆單不會被當成重複', () => {
+    const credits = [470235739, 470235740, 470235741].map((id, i) => ({
+      ...base, id, amount: 1611.62, mtsOpening: D('2026-12-03T08:50:33'), mtsUpdate: D(`2026-12-0${5 + i}T00:00:00`),
+    }))
+    const iv = effectiveIntervals(credits)
+    assert.equal(iv.length, 3)
+    assert.ok(iv.every(i => i.start === +D('2026-12-03T08:50:33')))
+  })
+
   it('同時成交的等額拆單分別計算', () => {
     const credits = [1, 2, 3].map(id => ({ ...base, id, amount: 2000, mtsOpening: D('2026-08-04T00:00:00'), mtsUpdate: D('2026-08-05T00:00:00') }))
     assert.equal(effectiveIntervals(credits).length, 3)
