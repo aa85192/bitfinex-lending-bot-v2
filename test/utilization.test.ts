@@ -12,8 +12,8 @@ describe('effectiveIntervals', () => {
       { ...base, id: 2, amount: 4000, mtsOpening: D('2026-08-04T00:00:00'), mtsUpdate: D('2026-08-20T00:00:00') },
     ]
     assert.deepEqual(effectiveIntervals(credits), [
-      { amount: 10000, start: +D('2026-08-04T00:00:00'), end: +D('2026-08-10T00:00:00') },
-      { amount: 4000, start: +D('2026-08-10T00:00:00'), end: +D('2026-08-20T00:00:00') },
+      { id: 1, amount: 10000, start: +D('2026-08-04T00:00:00'), end: +D('2026-08-10T00:00:00') },
+      { id: 2, amount: 4000, start: +D('2026-08-10T00:00:00'), end: +D('2026-08-20T00:00:00') },
     ])
   })
 

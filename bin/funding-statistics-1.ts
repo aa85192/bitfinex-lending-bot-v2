@@ -17,7 +17,7 @@ import { z } from 'zod'
 import { dayjs } from '../lib/dayjs.mjs'
 import { floatFormatDecimal } from '../lib/helper.mjs'
 import { createLoggersByUrl } from '../lib/logger.mjs'
-import { dailyLentAmount } from '../lib/utilization.ts'
+import { dailyLentAmount, intervalsOnDay } from '../lib/utilization.ts'
 import * as telegram from '../lib/telegram.mjs'
 import Papa from 'papaparse'
 
@@ -160,10 +160,24 @@ async function calcUtilizationByDate (currency: string): Promise<Record<string, 
     const activeCredits = await bitfinex.v2AuthReadFundingCredits({ currency })
 
     const now = new Date()
-    return dailyLentAmount([
-      ...histCredits,
-      ...activeCredits.map(c => ({ ...c, mtsUpdate: now })),
-    ])
+    const credits = [...histCredits, ...activeCredits.map(c => ({ ...c, mtsUpdate: now }))]
+    const daily = dailyLentAmount(credits)
+    // 診斷：借出金額最大的那天列出所有重疊區間，利用率超過 100% 時用來找重複計算的來源
+    const [peakDate, peakAmount] = _.maxBy(_.toPairs(daily), ([, v]) => v) ?? ['', 0]
+    if (peakDate !== '') {
+      ymlDump(`utilizationPeak.${currency}`, {
+        date: peakDate,
+        total: _.round(peakAmount, 2),
+        creditsCount: credits.length,
+        intervals: intervalsOnDay(credits, peakDate).map(i => ({
+          id: i.id,
+          amount: _.round(i.amount, 2),
+          start: dayjs(i.start).format('MM-DD HH:mm'),
+          end: dayjs(i.end).format('MM-DD HH:mm'),
+        })),
+      })
+    }
+    return daily
   } catch (err) {
     loggers.error(inspect(err))
     return {}
