@@ -1,3 +1,5 @@
+import { fmtAmount, fmtPercent } from '@/lib/format'
+
 export interface HistoryRecord {
   date: string
   interest: number
@@ -16,102 +18,55 @@ interface HistoryTableProps {
   loading: boolean
 }
 
-function fmt (n: number, dp: number) {
-  return n.toFixed(dp)
-}
-
 export default function HistoryTable ({ records, loading }: HistoryTableProps) {
   const sorted = [...records].sort((a, b) => b.date.localeCompare(a.date))
 
-  if (loading) {
-    return (
-      <div className="card p-0 overflow-hidden">
-        <div className="px-5 pt-5 pb-3 border-b border-gray-100">
-          <h2 className="text-sm font-medium text-gray-700">放貸紀錄</h2>
-        </div>
-        <div className="h-96 flex items-center justify-center text-sm text-gray-400">
-          <div className="skeleton h-32 w-3/4 rounded-xl" />
-        </div>
-      </div>
-    )
-  }
-
   return (
-    <div className="card p-0 overflow-hidden flex flex-col">
-      {/* Header */}
-      <div className="px-5 pt-5 pb-3 border-b border-gray-100 flex items-center justify-between">
-        <h2 className="text-sm font-medium text-gray-700">放貸紀錄</h2>
-        <span className="text-xs text-gray-400">
-          {sorted.length > 0 ? `共 ${sorted.length} 筆` : '暫無資料'}
-        </span>
+    <section className="panel overflow-hidden">
+      <div className="px-4 sm:px-5 py-4 flex items-baseline justify-between gap-3">
+        <h2 className="panel-title">放貸紀錄</h2>
+        <span className="num text-xs text-muted">{loading ? '' : sorted.length > 0 ? `${sorted.length} 筆` : '沒有資料'}</span>
       </div>
 
-      {/* Scrollable container */}
-      {sorted.length === 0 ? (
-        <div className="h-96 flex items-center justify-center text-sm text-gray-400">
-          此區間暫無資料
-        </div>
+      {loading ? (
+        <div className="px-5 pb-5"><div className="skeleton h-72 w-full" /></div>
+      ) : sorted.length === 0 ? (
+        <p className="px-5 pb-8 pt-2 text-sm text-muted">這個區間沒有資料</p>
       ) : (
-        <div
-          className="overflow-x-auto overflow-y-auto flex-1"
-          style={{
-            height: '400px',
-            WebkitOverflowScrolling: 'touch',
-          }}
-        >
+        <div className="overflow-auto border-t border-ink/10 max-h-[480px] [-webkit-overflow-scrolling:touch]">
           <table className="w-full text-sm">
-            <thead className="sticky top-0 bg-gray-50 z-10">
+            <thead className="sticky top-0 z-10 bg-surface">
               <tr>
-                <th className="sticky left-0 bg-gray-50 z-20 px-5 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap border-r border-gray-100">
-                  日期
-                </th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">利息</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">餘額</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">使用率</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">1日年化</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">7日年化</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">30日年化</th>
+                <th className="th border-b border-ink/10 text-left sticky left-0 z-20 bg-surface">日期</th>
+                <th className="th border-b border-ink/10 text-right">利息</th>
+                <th className="th border-b border-ink/10 text-right">餘額</th>
+                <th className="th border-b border-ink/10 text-right">利用率</th>
+                <th className="th border-b border-ink/10 text-right">1 日年化</th>
+                <th className="th border-b border-ink/10 text-right">7 日年化</th>
+                <th className="th border-b border-ink/10 text-right">30 日年化</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100">
+            <tbody className="divide-y divide-ink/10">
               {sorted.map(r => (
-                <tr key={r.date} className="hover:bg-gray-50/50 transition-colors">
-                  {/* Sticky date column */}
-                  <td className="sticky left-0 bg-white hover:bg-gray-50/50 z-10 px-5 py-3 font-semibold text-gray-900 tabular-nums whitespace-nowrap border-r border-gray-100">
-                    {r.date}
+                <tr key={r.date} className="group">
+                  <td className="td num sticky left-0 z-10 bg-surface text-ink group-hover:bg-raised transition-colors duration-150 ease-out">{r.date}</td>
+                  <td className="td num text-right text-ink2 group-hover:bg-raised/60">{fmtAmount(r.interest, 4)}</td>
+                  <td className="td num text-right text-ink2 group-hover:bg-raised/60">{fmtAmount(r.balance)}</td>
+                  <td
+                    className={`td num text-right group-hover:bg-raised/60 ${r.utilization > 100.5 ? 'text-warn' : 'text-ink2'}`}
+                    title={r.utilization > 100.5 ? '超過 100%：這天的借出金額可能被重複計算' : undefined}
+                  >
+                    {fmtPercent(r.utilization, 1)}
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-gray-600 whitespace-nowrap">
-                    {fmt(r.interest, 8)}
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-gray-600 whitespace-nowrap">
-                    {fmt(r.balance, 2)}
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-gray-600 whitespace-nowrap">
-                    {fmt(r.utilization, 2)}%
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-emerald-600 font-medium whitespace-nowrap">
-                    {fmt(r.apr1, 2)}%
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-teal-600 font-medium whitespace-nowrap">
-                    {fmt(r.apr7, 2)}%
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-sky-600 font-medium whitespace-nowrap">
-                    {fmt(r.apr30, 2)}%
-                  </td>
+                  <td className="td num text-right text-ink group-hover:bg-raised/60">{fmtPercent(r.apr1)}</td>
+                  <td className="td num text-right text-ink2 group-hover:bg-raised/60">{fmtPercent(r.apr7)}</td>
+                  <td className="td num text-right text-ink2 group-hover:bg-raised/60">{fmtPercent(r.apr30)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-
-      {/* Scroll hint for mobile */}
-      <div className="hidden sm:flex px-5 py-2 bg-gray-50 border-t border-gray-100 text-xs text-gray-400 items-center justify-end gap-1">
-        <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-        </svg>
-        向右滑動查看更多資料
-      </div>
-    </div>
+    </section>
   )
 }

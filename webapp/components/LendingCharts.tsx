@@ -2,10 +2,11 @@
 
 import { useState, useMemo, useEffect } from 'react'
 import {
-  ComposedChart, Bar,
+  ComposedChart, Bar, Cell, Line,
   XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, Legend
+  ResponsiveContainer,
 } from 'recharts'
+import { fmtAmount, fmtInterest, fmtPercent } from '@/lib/format'
 import type { HistoryRecord } from './HistoryTable'
 
 type Grouping = 'day' | 'week' | 'month'
@@ -17,10 +18,8 @@ interface ChartPoint {
   interest: number
   
   // 放貸年化 (APY)
-  aprHistorical: number      // 借出當下的換算 (總高度)
-  aprDilutedTrue: number     // 綜合換算真實值 (以目前本金計算)
-  aprBottomRender: number    // 底部渲染高度 (受安全閥保護)
-  aprTopRender: number       // 頂部差額高度
+  aprHistorical: number      // 借出當下的換算（以當天本金計算）
+  aprDilutedTrue: number     // 綜合換算（以目前本金計算）
 
   // 資金利用率 (Util)：借出當下的利用率
   utilHistorical: number
@@ -57,9 +56,6 @@ function aggregateRecords (records: HistoryRecord[], grouping: Grouping, current
 
         aprHistorical,
         aprDilutedTrue: aprDiluted,
-        // 安全閥：防止因歷史出金導致「目前綜合換算」大於「當天換算」而破圖
-        aprBottomRender: Math.min(aprHistorical, aprDiluted),
-        aprTopRender: Math.max(0, aprHistorical - aprDiluted),
 
         utilHistorical: r.utilization || 0,
       }
@@ -114,8 +110,6 @@ function aggregateRecords (records: HistoryRecord[], grouping: Grouping, current
 
         aprHistorical: avgAprHist,
         aprDilutedTrue: avgAprDil,
-        aprBottomRender: Math.min(avgAprHist, avgAprDil),
-        aprTopRender: Math.max(0, avgAprHist - avgAprDil),
 
         utilHistorical: avgUtilHist,
       }
@@ -140,97 +134,125 @@ function tickInterval (count: number, isMobile: boolean) {
   return count <= maxTicks ? 0 : Math.ceil(count / maxTicks) - 1
 }
 
-// ─── custom tooltips ─────────────────────────────────────────────────────────
+// ─── 圖表共用 ────────────────────────────────────────────────────────────────
 
-function InterestTooltip ({ active, payload, label }: any) {
-  if (!active || !payload?.length) return null
-  const v = payload[0]?.value as number
+// 顏色取自 globals.css 的 CSS 變數，深淺色自動切換
+const C = {
+  accent: 'rgb(var(--accent))',
+  bar: 'rgb(var(--ink) / 0.22)',
+  grid: 'rgb(var(--ink) / 0.08)',
+  tick: 'rgb(var(--muted))',
+  line2: 'rgb(var(--ink) / 0.35)',
+}
+
+const AXIS = { fontSize: 11, fill: C.tick, fontVariantNumeric: 'tabular-nums' }
+
+function TooltipBox ({ label, rows }: { label: string, rows: Array<{ name: string, value: string, color?: string }> }) {
   return (
-    <div className="bg-white border border-gray-100 rounded-xl shadow-lg px-3 py-2 text-xs">
-      <p className="text-gray-500 mb-1">{label}</p>
-      <p className="font-semibold text-indigo-600">{v?.toFixed(8)}</p>
+    <div className="rounded-lg border border-ink/10 bg-surface px-3 py-2 text-xs shadow-[0_8px_24px_rgb(0_0_0/0.12)]">
+      <p className="num text-muted mb-1.5">{label}</p>
+      <div className="space-y-1">
+        {rows.map(r => (
+          <div key={r.name} className="flex items-center justify-between gap-6">
+            <span className="flex items-center gap-1.5 text-ink2">
+              {r.color && <span className="inline-block w-2 h-2 rounded-sm" style={{ background: r.color }} />}
+              {r.name}
+            </span>
+            <span className="num text-ink">{r.value}</span>
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
 
-function ApyTooltip ({ active, payload, label }: any) {
+function InterestTooltip ({ active, payload, label, currency }: any) {
   if (!active || !payload?.length) return null
-  const data = payload[0].payload as ChartPoint
+  return <TooltipBox label={label} rows={[{ name: `利息 ${currency}`, value: fmtInterest(payload[0].value as number) }]} />
+}
+
+function AprTooltip ({ active, payload, label }: any) {
+  if (!active || !payload?.length) return null
+  const d = payload[0].payload as ChartPoint
   return (
-    <div className="bg-white border border-gray-100 rounded-xl shadow-lg px-3 py-2.5 text-xs space-y-2 min-w-[180px]">
-      <p className="text-gray-500 mb-1 border-b border-gray-50 pb-1">{label}</p>
-      <div className="flex justify-between items-center gap-4">
-        <div className="flex items-center gap-1.5">
-          <div className="w-2 h-2 rounded-sm bg-emerald-200" />
-          <span className="text-gray-500">借出當下換算 (歷史本金)</span>
-        </div>
-        <span className="font-semibold text-gray-900">{data.aprHistorical?.toFixed(2)}%</span>
-      </div>
-      <div className="flex justify-between items-center gap-4">
-        <div className="flex items-center gap-1.5">
-          <div className="w-2 h-2 rounded-sm bg-emerald-500" />
-          <span className="text-gray-500">綜合換算 (以今日總金)</span>
-        </div>
-        <span className="font-semibold text-gray-900">{data.aprDilutedTrue?.toFixed(2)}%</span>
-      </div>
-    </div>
+    <TooltipBox
+      label={label}
+      rows={[
+        { name: '借出當下（當天本金）', value: fmtPercent(d.aprHistorical), color: C.accent },
+        { name: '以目前總額換算', value: fmtPercent(d.aprDilutedTrue), color: C.line2 },
+      ]}
+    />
   )
 }
 
 function UtilTooltip ({ active, payload, label }: any) {
   if (!active || !payload?.length) return null
-  const data = payload[0].payload as ChartPoint
-  return (
-    <div className="bg-white border border-gray-100 rounded-xl shadow-lg px-3 py-2.5 text-xs space-y-2 min-w-[180px]">
-      <p className="text-gray-500 mb-1 border-b border-gray-50 pb-1">{label}</p>
-      <div className="flex justify-between items-center gap-4">
-        <div className="flex items-center gap-1.5">
-          <div className="w-2 h-2 rounded-sm bg-blue-500" />
-          <span className="text-gray-500">借出當下利用率</span>
-        </div>
-        <span className="font-semibold text-gray-900">{data.utilHistorical?.toFixed(1)}%</span>
-      </div>
-    </div>
-  )
+  const d = payload[0].payload as ChartPoint
+  return <TooltipBox label={label} rows={[{ name: '資金利用率', value: fmtPercent(d.utilHistorical, 1) }]} />
 }
 
 // ─── controls ────────────────────────────────────────────────────────────────
 
-const PRESETS: { label: string; value: Preset; days?: number }[] = [
-  { label: '7天', value: '7d', days: 7 },
-  { label: '30天', value: '30d', days: 30 },
-  { label: '90天', value: '90d', days: 90 },
-  { label: '1年', value: '1y', days: 365 },
+const PRESETS: Array<{ label: string, value: Preset, days?: number }> = [
+  { label: '7 天', value: '7d', days: 7 },
+  { label: '30 天', value: '30d', days: 30 },
+  { label: '90 天', value: '90d', days: 90 },
+  { label: '1 年', value: '1y', days: 365 },
   { label: '自訂', value: 'custom' },
 ]
 
-const GROUPINGS: { label: string; value: Grouping }[] = [
+const GROUPINGS: Array<{ label: string, value: Grouping }> = [
   { label: '日', value: 'day' },
   { label: '週', value: 'week' },
   { label: '月', value: 'month' },
 ]
 
-function ChartCard ({ title, children }: { title: string; children: React.ReactNode }) {
+function Segmented<T extends string> ({ value, options, onChange, label }: {
+  value: T
+  options: Array<{ label: string, value: T }>
+  onChange: (v: T) => void
+  label: string
+}) {
   return (
-    <div className="card p-0 overflow-hidden">
-      <div className="px-5 pt-5 pb-2">
-        <h3 className="text-sm font-semibold text-gray-700">{title}</h3>
+    <div role="tablist" aria-label={label} className="inline-flex h-8 p-0.5 gap-0.5 rounded-lg bg-raised border border-ink/10">
+      {options.map(o => (
+        <button
+          key={o.value}
+          role="tab"
+          aria-selected={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={`px-3 rounded-md text-sm transition-colors duration-150 ease-out ${
+            value === o.value ? 'bg-surface text-ink shadow-[inset_0_1px_0_rgb(var(--ink)/0.08)]' : 'text-muted hover:text-ink'
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function ChartCard ({ title, hint, children }: { title: string, hint?: string, children: React.ReactNode }) {
+  return (
+    <section className="panel overflow-hidden">
+      <div className="px-4 sm:px-5 pt-4 pb-2 flex items-baseline justify-between gap-3">
+        <h3 className="panel-title">{title}</h3>
+        {hint && <p className="text-xs text-muted">{hint}</p>}
       </div>
-      <div className="pb-4 pr-2">{children}</div>
-    </div>
+      <div className="pb-3 pr-3">{children}</div>
+    </section>
   )
 }
 
-function ChartSkeleton () {
+function ChartSkeleton ({ height }: { height: number }) {
   return (
-    <div className="card">
+    <div className="panel p-5">
       <div className="skeleton h-4 w-32 mb-4" />
-      <div className="skeleton h-44 w-full rounded-xl" />
+      <div className="skeleton w-full" style={{ height }} />
     </div>
   )
 }
 
-// ✅ 確保介面接收 currentTotalAmount
 interface LendingChartsProps {
   records: HistoryRecord[]
   loading: boolean
@@ -259,143 +281,81 @@ export default function LendingCharts ({ records, loading, currency, currentTota
       .sort((a, b) => a.date.localeCompare(b.date))
   }, [records, startDate, endDate])
 
-  // 傳入 currentTotalAmount 給彙整函數
   const data = useMemo(() => aggregateRecords(filtered, grouping, currentTotalAmount), [filtered, grouping, currentTotalAmount])
   const isMobile = useIsMobile()
   const interval = useMemo(() => tickInterval(data.length, isMobile), [data.length, isMobile])
-  const axisStyle = { fontSize: 11, fill: '#9ca3af' }
+  const total = useMemo(() => data.reduce((s, d) => s + d.interest, 0), [data])
 
   if (loading) {
-    return <div className="space-y-4"><ChartSkeleton /><ChartSkeleton /><ChartSkeleton /></div>
+    return <div className="space-y-6"><ChartSkeleton height={300} /><div className="grid md:grid-cols-2 gap-6"><ChartSkeleton height={200} /><ChartSkeleton height={200} /></div></div>
   }
 
   if (records.length === 0) {
-    return <div className="card text-center text-sm text-gray-400 py-10">歷史資料尚未載入</div>
+    return <div className="panel py-10 text-center text-sm text-muted">歷史資料尚未載入</div>
   }
 
-  return (
-    <div className="space-y-5">
-      {/* ── controls ── */}
-      <div className="card py-4">
-        <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-gray-400 whitespace-nowrap">柱寬</span>
-            <div className="flex rounded-lg border border-gray-200 overflow-hidden text-sm">
-              {GROUPINGS.map(g => (
-                <button
-                  key={g.value}
-                  onClick={() => setGrouping(g.value)}
-                  className={`px-3 py-1.5 font-medium transition-colors ${
-                    grouping === g.value ? 'bg-emerald-500 text-white' : 'text-gray-500 hover:bg-gray-50'
-                  }`}
-                >
-                  {g.label}
-                </button>
-              ))}
-            </div>
-          </div>
+  const xAxis = <XAxis dataKey="label" tick={AXIS} interval={interval} axisLine={false} tickLine={false} />
+  const grid = <CartesianGrid vertical={false} stroke={C.grid} />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-lg border border-gray-200 overflow-hidden text-sm">
-              {PRESETS.map(p => (
-                <button
-                  key={p.value}
-                  onClick={() => handlePreset(p.value)}
-                  className={`px-3 py-1.5 font-medium transition-colors ${
-                    preset === p.value ? 'bg-emerald-500 text-white' : 'text-gray-500 hover:bg-gray-50'
-                  }`}
-                >
-                  {p.label}
-                </button>
-              ))}
+  return (
+    <div className="space-y-6">
+      {/* ── controls ── */}
+      <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented label="區間" value={preset} options={PRESETS} onChange={handlePreset} />
+          {preset === 'custom' && (
+            <div className="flex items-center gap-2">
+              <input type="date" aria-label="開始日期" value={startDate} max={endDate} onChange={e => setStartDate(e.target.value)} className="field num w-auto" />
+              <span className="text-muted">到</span>
+              <input type="date" aria-label="結束日期" value={endDate} min={startDate} max={toISO(new Date())} onChange={e => setEndDate(e.target.value)} className="field num w-auto" />
             </div>
-            {preset === 'custom' && (
-              <div className="flex items-center gap-1.5 text-sm">
-                <input type="date" value={startDate} max={endDate} onChange={e => setStartDate(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-1 text-xs text-gray-700" />
-                <span className="text-gray-300">—</span>
-                <input type="date" value={endDate} min={startDate} max={toISO(new Date())} onChange={e => setEndDate(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-1 text-xs text-gray-700" />
-              </div>
-            )}
-          </div>
+          )}
         </div>
+        <Segmented label="彙整單位" value={grouping} options={GROUPINGS} onChange={setGrouping} />
       </div>
 
-      {/* ── chart 1: 放貸利息 ── */}
-      <ChartCard title={`${currency} 放貸利息`}>
-        <ResponsiveContainer width="100%" height={220}>
-          <ComposedChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-            <defs>
-              <linearGradient id="gradInterest" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#818cf8" stopOpacity={0.95} />
-                <stop offset="100%" stopColor="#4f46e5" stopOpacity={0.8} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="#f3f4f6" />
-            <XAxis dataKey="label" tick={axisStyle} interval={interval} axisLine={false} tickLine={false} />
-            <YAxis tick={axisStyle} axisLine={false} tickLine={false} tickFormatter={v => v === 0 ? '0' : v.toFixed(3)} width={48} />
-            <Tooltip content={<InterestTooltip />} cursor={{ fill: 'rgba(99,102,241,0.06)' }} />
-            <Bar dataKey="interest" fill="url(#gradInterest)" radius={[4, 4, 0, 0]} maxBarSize={32} />
+      {/* ── 主圖：放貸利息（整個畫面最大的圖，只有最新一根用 accent） ── */}
+      <ChartCard title={`${currency} 放貸利息`} hint={`區間合計 ${fmtInterest(total)}`}>
+        <ResponsiveContainer width="100%" height={isMobile ? 240 : 320}>
+          <ComposedChart data={data} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
+            {grid}
+            {xAxis}
+            <YAxis tick={AXIS} axisLine={false} tickLine={false} tickFormatter={v => (v === 0 ? '0' : fmtAmount(v, v < 1 ? 3 : 0))} width={isMobile ? 40 : 52} />
+            <Tooltip content={<InterestTooltip currency={currency} />} cursor={{ fill: 'rgb(var(--ink) / 0.05)' }} />
+            <Bar dataKey="interest" radius={[3, 3, 0, 0]} maxBarSize={28} isAnimationActive={false}>
+              {data.map((d, i) => <Cell key={d.date} fill={i === data.length - 1 ? C.accent : C.bar} />)}
+            </Bar>
           </ComposedChart>
         </ResponsiveContainer>
       </ChartCard>
 
-      {/* ── chart 2: 放貸年化 (疊加柱狀) ── */}
-      <ChartCard title={`${currency} 放貸年化`}>
-        <ResponsiveContainer width="100%" height={240}>
-          <ComposedChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-            <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="#f3f4f6" />
-            <XAxis dataKey="label" tick={axisStyle} interval={interval} axisLine={false} tickLine={false} />
-            <YAxis tick={axisStyle} axisLine={false} tickLine={false} tickFormatter={v => `${v.toFixed(1)}%`} width={48} />
-            <Tooltip content={<ApyTooltip />} cursor={{ fill: 'rgba(16,185,129,0.06)' }} />
-            
-            {/* 底層：綜合換算 APR (深綠色實心) */}
-            <Bar dataKey="aprBottomRender" stackId="apr" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={32} />
-            {/* 頂層：借出當下 APR 差額 (淺綠色半透明) */}
-            <Bar dataKey="aprTopRender" stackId="apr" fill="#a7f3d0" radius={[4, 4, 0, 0]} maxBarSize={32} />
-            
-            <Legend
-              content={() => (
-                <div className="flex items-center justify-center gap-5 mt-3 text-xs text-gray-500">
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-3 h-3 rounded-sm bg-[#10b981]" />
-                    <span>綜合換算 (以目前總金計算)</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-3 h-3 rounded-sm bg-[#a7f3d0]" />
-                    <span>借出當下換算 (總高度)</span>
-                  </div>
-                </div>
-              )}
-            />
-          </ComposedChart>
-        </ResponsiveContainer>
-      </ChartCard>
+      {/* ── 次要圖：年化、利用率，改用折線，尺寸較小 ── */}
+      <div className="grid md:grid-cols-2 gap-6">
+        <ChartCard title={`${currency} 放貸年化`} hint="借出當下／以目前總額">
+          <ResponsiveContainer width="100%" height={200}>
+            <ComposedChart data={data} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
+              {grid}
+              {xAxis}
+              <YAxis tick={AXIS} axisLine={false} tickLine={false} tickFormatter={v => `${v.toFixed(0)}%`} width={40} domain={[0, 'auto']} />
+              <Tooltip content={<AprTooltip />} cursor={{ stroke: C.grid }} />
+              <Line type="monotone" dataKey="aprDilutedTrue" stroke={C.line2} strokeWidth={1.5} strokeDasharray="4 3" dot={false} isAnimationActive={false} />
+              <Line type="monotone" dataKey="aprHistorical" stroke={C.accent} strokeWidth={2} dot={false} isAnimationActive={false} />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </ChartCard>
 
-      {/* ── chart 3: 資金利用率 (疊加柱狀) ── */}
-      <ChartCard title={`${currency} 資金利用率`}>
-        <ResponsiveContainer width="100%" height={240}>
-          <ComposedChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-            <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="#f3f4f6" />
-            <XAxis dataKey="label" tick={axisStyle} interval={interval} axisLine={false} tickLine={false} />
-            <YAxis domain={[0, 'auto']} tick={axisStyle} axisLine={false} tickLine={false} tickFormatter={v => `${v}%`} width={40} />
-            <Tooltip content={(props) => <UtilTooltip {...props} />} cursor={{ fill: 'rgba(59,130,246,0.06)' }} />
-
-            {/* 所有幣種（USD / UST）一致：只顯示借出當下利用率 */}
-            <Bar dataKey="utilHistorical" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={32} />
-
-            <Legend
-              content={() => (
-                <div className="flex items-center justify-center gap-5 mt-3 text-xs text-gray-500">
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-3 h-3 rounded-sm bg-[#3b82f6]" />
-                    <span>借出當下利用率</span>
-                  </div>
-                </div>
-              )}
-            />
-          </ComposedChart>
-        </ResponsiveContainer>
-      </ChartCard>
+        <ChartCard title={`${currency} 資金利用率`} hint="借出當下">
+          <ResponsiveContainer width="100%" height={200}>
+            <ComposedChart data={data} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
+              {grid}
+              {xAxis}
+              <YAxis tick={AXIS} axisLine={false} tickLine={false} tickFormatter={v => `${v}%`} width={40} domain={[0, 'auto']} />
+              <Tooltip content={<UtilTooltip />} cursor={{ stroke: C.grid }} />
+              <Line type="stepAfter" dataKey="utilHistorical" stroke={C.accent} strokeWidth={2} dot={false} isAnimationActive={false} />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </ChartCard>
+      </div>
     </div>
   )
 }

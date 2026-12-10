@@ -1,6 +1,21 @@
+/** 金額：千分位、固定兩位小數。全站金額統一這個格式 */
+export function fmtAmount (n: number, digits = 2) {
+  return n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+
+/** 百分比（輸入已是百分比數字，例如 9.44 → 9.44%） */
+export function fmtPercent (n: number, digits = 2) {
+  return `${n.toFixed(digits)}%`
+}
+
+/** 日利率（小數）→ 年利率百分比字串 */
+export function fmtApr (dailyRate: number) {
+  return fmtPercent(dailyRate * 365 * 100)
+}
+
 /** 利息金額通常很小，金額小於 1 時多保留幾位小數才看得出變化 */
 export function fmtInterest (n: number) {
-  return Math.abs(n) >= 1 ? n.toFixed(2) : n.toFixed(6)
+  return Math.abs(n) >= 1 ? fmtAmount(n) : n.toFixed(6)
 }
 
 /** 台幣約當金額，金額大時取整數即可，小額才留小數 */
@@ -13,4 +28,13 @@ export function fmtTwd (n: number) {
 export function monthKey (year: number, monthIndex: number) {
   const d = new Date(year, monthIndex, 1)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** 距離現在多久：兩天以上用「天 小時」，避免出現「2649 小時」 */
+export function fmtDuration (ms: number): string {
+  const totalMinutes = Math.floor(ms / 60000)
+  const hours = Math.floor(totalMinutes / 60)
+  if (hours >= 48) return `${Math.floor(hours / 24)} 天 ${hours % 24} 小時`
+  const minutes = totalMinutes % 60
+  return hours === 0 ? `${minutes} 分` : `${hours} 小時 ${minutes} 分`
 }

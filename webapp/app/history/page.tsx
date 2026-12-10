@@ -2,9 +2,10 @@
 
 import { useEffect, useState, useMemo } from 'react'
 import CurrencyTabs from '@/components/CurrencyTabs'
-import ApyCards from '@/components/ApyCards'
+import Stat from '@/components/Stat'
 import DateRangePicker from '@/components/DateRangePicker'
 import HistoryTable, { type HistoryRecord } from '@/components/HistoryTable'
+import { fmtPercent } from '@/lib/format'
 
 const BASE_URL = 'https://aa85192.github.io/bitfinex-lending-bot-v2/funding-statistics-1'
 
@@ -84,29 +85,29 @@ export default function HistoryPage() {
     return filteredRecords.reduce((s, r) => s + r.interest, 0)
   }, [filteredRecords])
 
+  const pct = (v: number | null | undefined) => (loading ? null : fmtPercent(v ?? 0))
+
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold text-gray-900">歷史紀錄</h1>
-        <CurrencyTabs active={currency} onChange={c => { setCurrency(c) }} />
+      <div className="flex items-end justify-between flex-wrap gap-3">
+        <h1 className="text-2xl font-medium text-ink">歷史紀錄</h1>
+        <CurrencyTabs active={currency} onChange={setCurrency} />
       </div>
 
       {error && (
-        <div className="rounded-xl bg-red-50 border border-red-100 px-4 py-3 text-sm text-red-600">
+        <div role="alert" className="rounded-xl border border-neg/30 bg-neg/10 px-4 py-3 text-sm text-neg">
           {error}
         </div>
       )}
 
-      {/* APY summary */}
-      <ApyCards
-        apr1={loading ? null : (latest?.apr1 ?? null)}
-        apr7={loading ? null : (latest?.apr7 ?? null)}
-        apr30={loading ? null : (latest?.apr30 ?? null)}
-        aprYtd={loading ? null : aprYtd}
-      />
+      {/* 年化摘要 */}
+      <section className="panel grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-6 p-5 sm:p-6">
+        <Stat label="1 日年化" value={pct(latest?.apr1)} tone="accent" />
+        <Stat label="7 日年化" value={pct(latest?.apr7)} />
+        <Stat label="30 日年化" value={pct(latest?.apr30)} />
+        <Stat label="年初至今年化" value={pct(aprYtd)} />
+      </section>
 
-      {/* Date range + history table */}
       <DateRangePicker
         startDate={startDate}
         endDate={endDate}

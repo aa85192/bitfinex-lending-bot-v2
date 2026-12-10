@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { fmtAmount } from '@/lib/format'
 import { GITHUB_REPO, GITHUB_TOKEN_KEY, getRepoJsonFile, putRepoJsonFile } from '@/lib/github'
 
 const RESERVE_PATH = 'config/reserve-amount.json'
@@ -42,7 +43,7 @@ export default function ReserveAmountCard ({ currency }: ReserveAmountCardProps)
     const token = localStorage.getItem(GITHUB_TOKEN_KEY) ?? ''
     if (!token) {
       setStatus('error')
-      setErrorMsg('請先在上方設定 GitHub PAT')
+      setErrorMsg('請先在「手動執行」設定 GitHub 權杖')
       return
     }
     const value = Number(draft)
@@ -68,52 +69,45 @@ export default function ReserveAmountCard ({ currency }: ReserveAmountCardProps)
   const dirty = !loading && savedValue !== null && draft !== '' && Number(draft) !== savedValue
 
   return (
-    <div className="card">
-      <div className="flex items-center justify-between mb-4">
-        <p className="text-sm font-medium text-gray-700">保留金額</p>
+    <section className="panel p-5">
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 className="panel-title">保留金額</h2>
         {!loading && savedValue !== null && (
-          <p className="text-xs text-gray-400">目前 {savedValue} {currency}</p>
+          <p className="num text-xs text-muted">目前 {fmtAmount(savedValue, 0)} {currency}</p>
         )}
       </div>
 
       {loading ? (
-        <div className="skeleton h-9 w-full" />
+        <div className="skeleton h-9 w-full mt-4" />
       ) : (
-        <div className="space-y-3">
-          <p className="text-xs text-gray-400 leading-relaxed">
+        <div className="mt-3 space-y-3">
+          <p className="text-xs text-muted leading-relaxed">
             歸還或閒置的資金，扣除保留金額後才會繼續自動出借；未達門檻時暫停借出。
           </p>
           <div className="flex items-center gap-2">
             <input
               type="number"
+              inputMode="decimal"
               min={0}
               step="any"
               value={draft}
               onChange={e => setDraft(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && save()}
-              className="flex-1 min-w-0 text-sm border border-gray-200 rounded-md px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-emerald-400"
+              aria-label="保留金額"
+              className="field num flex-1 min-w-0"
             />
             <button
               onClick={save}
               disabled={status === 'saving' || !dirty}
-              className={[
-                'text-xs font-medium px-3 py-1.5 rounded-md transition-colors whitespace-nowrap',
-                status === 'saving' || !dirty
-                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                  : 'bg-emerald-600 text-white hover:bg-emerald-700',
-              ].join(' ')}
+              className="btn btn-primary shrink-0 h-9"
             >
-              {status === 'saving' ? '儲存中…' : '儲存'}
+              {status === 'saving' ? '儲存中' : '儲存'}
             </button>
           </div>
-          {status === 'saved' && (
-            <p className="text-xs text-emerald-600">已儲存，下次自動掛單執行時生效</p>
-          )}
-          {status === 'error' && (
-            <p className="text-xs text-red-500">{errorMsg}</p>
-          )}
+          {status === 'saved' && <p className="text-xs text-pos">已儲存，下次自動掛單執行時生效</p>}
+          {status === 'error' && <p className="text-xs text-neg">{errorMsg}</p>}
         </div>
       )}
-    </div>
+    </section>
   )
 }

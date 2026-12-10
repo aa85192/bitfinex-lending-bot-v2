@@ -2,23 +2,70 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+設計：帳本式的冷靜介面。表面全部是灰階，只有一個冷色 accent 標示選取與重點數字；
+綠／紅只用在正負變化。深色為預設考量（常在夜間查看），淺色跟隨系統。
+顏色用 RGB 三元組，Tailwind 才能搭配 /10 這類透明度（hairline = ink/10）。
+*/
+:root {
+  color-scheme: light;
+  --bg: 250 250 250;
+  --deep: 244 244 245;
+  --surface: 255 255 255;
+  --raised: 244 244 245;
+  --ink: 23 23 23;
+  --ink2: 82 82 82;
+  --muted: 115 115 115;
+  --accent: 37 99 235;
+  --pos: 21 128 61;
+  --neg: 220 38 38;
+  --warn: 161 98 7;
+
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', 'Segoe UI', sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: 20 20 21;
+    --deep: 15 15 16;
+    --surface: 25 25 27;
+    --raised: 35 35 37;
+    --ink: 237 237 237;
+    --ink2: 161 161 166;
+    --muted: 133 133 139;
+    --accent: 107 156 255;
+    --pos: 76 195 138;
+    --neg: 229 72 77;
+    --warn: 232 177 75;
+  }
+}
+
 @layer base {
   html {
-    font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
+    font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-  }
-
-  html {
     /* iOS 橫向時不要自動放大字級 */
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+    line-break: strict;
   }
 
   body {
-    @apply bg-gray-50 text-gray-900;
+    @apply bg-bg text-ink;
+    line-height: 1.6;
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: none;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgb(var(--accent));
+    outline-offset: 2px;
   }
 
   /* iOS Safari 對字級小於 16px 的輸入框會在聚焦時自動放大整頁，手機寬度一律用 16px */
@@ -33,40 +80,61 @@
 
 @layer utilities {
   /* iPhone 瀏海、Home 條、橫向圓角的安全區域 */
-  .safe-top {
-    padding-top: env(safe-area-inset-top);
-  }
-
-  .safe-bottom {
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-
+  .safe-top { padding-top: env(safe-area-inset-top); }
+  .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
   .safe-x {
     padding-left: max(1rem, env(safe-area-inset-left));
     padding-right: max(1rem, env(safe-area-inset-right));
   }
-
   @media (min-width: 640px) {
     .safe-x {
       padding-left: max(1.5rem, env(safe-area-inset-left));
       padding-right: max(1.5rem, env(safe-area-inset-right));
     }
   }
-
   @media (min-width: 1024px) {
     .safe-x {
       padding-left: max(2rem, env(safe-area-inset-left));
       padding-right: max(2rem, env(safe-area-inset-right));
     }
   }
+
+  /* 金額、利率一律等寬數字，直欄才對得齊 */
+  .num {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+  }
 }
 
 @layer components {
-  .card {
-    @apply bg-white rounded-2xl shadow-sm border border-gray-100 p-4 sm:p-6;
+  .panel {
+    @apply bg-surface rounded-2xl border border-ink/10;
+  }
+
+  .panel-title {
+    @apply text-sm font-medium text-ink;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg text-sm font-medium
+      transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-primary { @apply bg-ink text-bg hover:bg-ink/85; }
+  .btn-secondary { @apply bg-raised text-ink border border-ink/10 hover:bg-ink/10; }
+
+  .field {
+    @apply h-9 w-full rounded-lg bg-raised border border-ink/10 px-3 text-sm text-ink
+      placeholder:text-muted focus:outline-none focus:border-accent;
   }
 
   .skeleton {
-    @apply animate-pulse bg-gray-200 rounded;
+    @apply bg-raised rounded;
+  }
+
+  .th {
+    @apply px-4 sm:px-5 py-2.5 text-xs font-normal text-muted whitespace-nowrap;
+  }
+  .td {
+    @apply px-4 sm:px-5 py-3 whitespace-nowrap;
   }
 }

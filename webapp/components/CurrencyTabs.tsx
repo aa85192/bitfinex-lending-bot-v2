@@ -1,23 +1,23 @@
 'use client'
 
-const CURRENCIES = ['USD', 'UST']
+export const CURRENCIES = ['USD', 'UST']
 
 interface CurrencyTabsProps {
   active: string
   onChange: (currency: string) => void
 }
 
-export default function CurrencyTabs({ active, onChange }: CurrencyTabsProps) {
+export default function CurrencyTabs ({ active, onChange }: CurrencyTabsProps) {
   return (
-    <div className="flex gap-1 bg-gray-100 rounded-xl p-1 w-fit">
+    <div role="tablist" className="inline-flex h-8 p-0.5 gap-0.5 rounded-lg bg-raised border border-ink/10">
       {CURRENCIES.map(c => (
         <button
           key={c}
+          role="tab"
+          aria-selected={active === c}
           onClick={() => onChange(c)}
-          className={`px-5 py-1.5 rounded-lg text-sm font-medium transition-all ${
-            active === c
-              ? 'bg-white text-gray-900 shadow-sm'
-              : 'text-gray-500 hover:text-gray-700'
+          className={`num px-3.5 rounded-md text-sm transition-colors duration-150 ease-out ${
+            active === c ? 'bg-surface text-ink shadow-[inset_0_1px_0_rgb(var(--ink)/0.08)]' : 'text-muted hover:text-ink'
           }`}
         >
           {c}

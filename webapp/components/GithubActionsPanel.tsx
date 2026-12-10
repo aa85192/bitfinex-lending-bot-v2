@@ -66,108 +66,57 @@ export default function GithubActionsPanel () {
   const isLoading = status === 'step1' || status === 'step2'
   const disabled = !token || isLoading
 
-  const stepLabel =
-    status === 'step1' ? '自動掛單…' :
-    status === 'step2' ? '狀態更新…' :
+  const label =
+    status === 'step1' ? '自動掛單中' :
+    status === 'step2' ? '更新狀態中' :
     status === 'success' ? '已觸發' :
-    status === 'error' ? '失敗' :
-    '執行'
+    status === 'error' ? '觸發失敗' :
+    '立即執行'
 
   return (
-    <div className="card py-3 px-4 flex flex-wrap items-center gap-3">
-      {/* Token 設定 */}
-      <div className="flex items-center gap-2 mr-1">
-        <span className="text-xs text-gray-500 font-medium whitespace-nowrap">GitHub PAT</span>
-        {showInput ? (
-          <div className="flex items-center gap-1.5">
-            <input
-              type="password"
-              value={draft}
-              onChange={e => setDraft(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && saveToken()}
-              placeholder="ghp_..."
-              className="text-xs border border-gray-200 rounded-md px-2 py-1 w-44 focus:outline-none focus:ring-1 focus:ring-emerald-400"
-              autoFocus
-            />
-            <button
-              onClick={saveToken}
-              className="text-xs px-2 py-1 rounded-md bg-emerald-600 text-white hover:bg-emerald-700 transition-colors"
-            >
-              儲存
-            </button>
-            <button
-              onClick={() => { setDraft(token); setShowInput(false) }}
-              className="text-xs text-gray-400 hover:text-gray-600 transition-colors"
-            >
-              取消
-            </button>
-          </div>
-        ) : (
-          <button
-            onClick={() => setShowInput(true)}
-            className="flex items-center gap-1 text-xs text-gray-400 hover:text-gray-600 transition-colors"
-            title="設定 GitHub Personal Access Token（需要 workflow 權限）"
-          >
-            {token ? (
-              <span className="font-mono text-gray-500">{'·'.repeat(8)}</span>
-            ) : (
-              <span className="text-amber-500">未設定</span>
-            )}
-            <svg className="w-3 h-3 ml-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Z" />
-            </svg>
-          </button>
-        )}
+    <section className="panel p-5">
+      <h2 className="panel-title">手動執行</h2>
+      <p className="mt-1 text-xs text-muted leading-relaxed">
+        依序觸發自動掛單與狀態更新。需要 GitHub 權杖，只存在這支手機或瀏覽器。
+      </p>
+
+      <div className="mt-4 flex items-center gap-2">
+        <button
+          onClick={run}
+          disabled={disabled}
+          title={!token ? '請先設定 GitHub 權杖' : '自動掛單，再更新狀態'}
+          className={`btn flex-1 ${status === 'error' ? 'btn-secondary text-neg' : 'btn-primary'}`}
+        >
+          {label}
+        </button>
+        <button
+          onClick={() => setShowInput(v => !v)}
+          className="btn btn-secondary shrink-0"
+          aria-expanded={showInput}
+        >
+          {token ? '權杖' : '設定權杖'}
+        </button>
       </div>
 
-      <div className="w-px h-5 bg-gray-200 hidden sm:block" />
-
-      {/* 單一執行按鈕：自動掛單 → 狀態更新 */}
-      <button
-        onClick={run}
-        disabled={disabled}
-        title={!token ? '請先設定 GitHub PAT' : '自動掛單 → 狀態更新'}
-        className={[
-          'inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md transition-colors',
-          disabled
-            ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-            : status === 'success'
-              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-              : status === 'error'
-                ? 'bg-red-50 text-red-600 border border-red-200'
-                : 'bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100',
-        ].join(' ')}
-      >
-        {isLoading ? (
-          <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24">
-            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>
-        ) : status === 'success' ? (
-          <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-          </svg>
-        ) : status === 'error' ? (
-          <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
-          </svg>
-        ) : (
-          <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.347a1.125 1.125 0 0 1 0 1.972l-11.54 6.347a1.125 1.125 0 0 1-1.667-.986V5.653Z" />
-          </svg>
-        )}
-        {stepLabel}
-      </button>
-
-      {/* 步驟進度提示 */}
-      {isLoading && (
-        <span className="text-xs text-gray-400">
-          {status === 'step1' ? '1/2 觸發中…' : '2/2 觸發中…'}
-        </span>
+      {showInput && (
+        <div className="mt-3 flex items-center gap-2">
+          <input
+            type="password"
+            value={draft}
+            onChange={e => setDraft(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && saveToken()}
+            placeholder="github_pat_…"
+            aria-label="GitHub 權杖"
+            autoComplete="off"
+            className="field num flex-1 min-w-0"
+            autoFocus
+          />
+          <button onClick={saveToken} className="btn btn-primary shrink-0 h-9">儲存</button>
+        </div>
       )}
-      {status === 'success' && (
-        <span className="text-xs text-gray-400">等待 1~2 分鐘後按重整</span>
-      )}
-    </div>
+
+      {status === 'success' && <p className="mt-3 text-xs text-muted">等 1 到 2 分鐘後重新整理</p>}
+      {!token && !showInput && <p className="mt-3 text-xs text-warn">尚未設定權杖</p>}
+    </section>
   )
 }
