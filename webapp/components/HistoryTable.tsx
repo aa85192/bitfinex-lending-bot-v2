@@ -33,7 +33,27 @@ export default function HistoryTable ({ records, loading }: HistoryTableProps) {
       ) : sorted.length === 0 ? (
         <p className="px-5 pb-8 pt-2 text-sm text-muted">這個區間沒有資料</p>
       ) : (
-        <div className="overflow-auto border-t border-ink/10 max-h-[480px] [-webkit-overflow-scrolling:touch]">
+        <>
+        {/* 手機：卡片清單，不用橫向捲動 */}
+        <ul className="sm:hidden divide-y divide-ink/10 border-t border-ink/10 max-h-[70vh] overflow-y-auto">
+          {sorted.map(r => (
+            <li key={r.date} className="px-4 py-3.5">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="num text-base text-ink">{r.date}</span>
+                <span className="num text-base text-accent">{fmtPercent(r.apr1)}</span>
+              </div>
+              <div className="num mt-1 grid grid-cols-3 gap-2 text-xs text-muted">
+                <span>利息 <span className="text-ink2">{fmtAmount(r.interest, 4)}</span></span>
+                <span className="text-center">7 日 <span className="text-ink2">{fmtPercent(r.apr7)}</span></span>
+                <span className={`text-right ${r.utilization > 100.5 ? 'text-warn' : ''}`}>
+                  利用率 <span className={r.utilization > 100.5 ? '' : 'text-ink2'}>{fmtPercent(r.utilization, 0)}</span>
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        <div className="hidden sm:block overflow-auto border-t border-ink/10 max-h-[480px]">
           <table className="w-full text-sm">
             <thead className="sticky top-0 z-10 bg-surface">
               <tr>
@@ -66,6 +86,7 @@ export default function HistoryTable ({ records, loading }: HistoryTableProps) {
             </tbody>
           </table>
         </div>
+        </>
       )}
     </section>
   )

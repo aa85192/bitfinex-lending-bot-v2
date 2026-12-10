@@ -72,7 +72,7 @@ export default function OffersTable ({ offers }: OffersTableProps) {
           <button
             onClick={() => setExpanded(v => !v)}
             aria-expanded={expanded}
-            className="text-xs text-muted hover:text-ink transition-colors duration-150 ease-out py-1 -my-1 shrink-0"
+            className="text-xs text-muted hover:text-ink transition-colors duration-150 ease-out py-3 -my-3 pl-3 shrink-0"
           >
             {expanded ? '收合明細' : '展開明細'}
           </button>

@@ -89,7 +89,7 @@ export default function HistoryPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-end justify-between flex-wrap gap-3">
+      <div className="flex items-center justify-between gap-3">
         <h1 className="text-2xl font-medium text-ink">歷史紀錄</h1>
         <CurrencyTabs active={currency} onChange={setCurrency} />
       </div>

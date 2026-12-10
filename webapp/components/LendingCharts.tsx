@@ -214,14 +214,14 @@ function Segmented<T extends string> ({ value, options, onChange, label }: {
   label: string
 }) {
   return (
-    <div role="tablist" aria-label={label} className="inline-flex h-8 p-0.5 gap-0.5 rounded-lg bg-raised border border-ink/10">
+    <div role="tablist" aria-label={label} className="inline-flex h-11 sm:h-8 p-0.5 gap-0.5 rounded-lg bg-raised border border-ink/10">
       {options.map(o => (
         <button
           key={o.value}
           role="tab"
           aria-selected={value === o.value}
           onClick={() => onChange(o.value)}
-          className={`px-3 rounded-md text-sm transition-colors duration-150 ease-out ${
+          className={`relative after:absolute after:-inset-y-1 after:inset-x-0 sm:after:hidden px-3.5 sm:px-3 rounded-md text-sm transition-colors duration-150 ease-out ${
             value === o.value ? 'bg-surface text-ink shadow-[inset_0_1px_0_rgb(var(--ink)/0.08)]' : 'text-muted hover:text-ink'
           }`}
         >

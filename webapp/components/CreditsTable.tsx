@@ -124,7 +124,7 @@ export default function CreditsTable ({ credits }: { credits: CreditInfo[] }) {
             <button
               onClick={() => setShowAll(v => !v)}
               aria-expanded={showAll}
-              className="w-full border-t border-ink/10 py-3 text-sm text-muted hover:text-ink transition-colors duration-150 ease-out"
+              className="w-full border-t border-ink/10 py-3.5 text-sm text-muted hover:text-ink transition-colors duration-150 ease-out"
             >
               {showAll ? '收合' : `顯示全部 ${rows.length} 筆`}
             </button>

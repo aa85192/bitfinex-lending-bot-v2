@@ -118,19 +118,21 @@ export default function StatusPage () {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-end justify-between flex-wrap gap-3">
-        <div>
+      <div>
+        <div className="flex items-center justify-between gap-3">
           <h1 className="text-2xl font-medium text-ink">即時狀態</h1>
-          <p className="text-sm text-muted mt-0.5">
-            {updatedAt && !loading ? `資料更新於 ${updatedAt}` : '讀取中'}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button onClick={() => loadStatus(currency)} disabled={loading} className="btn btn-secondary">
-            重新整理
-          </button>
           <CurrencyTabs active={currency} onChange={handleCurrencyChange} />
         </div>
+        <p className="text-sm text-muted mt-1">
+          {updatedAt && !loading ? `更新於 ${updatedAt}` : '讀取中'}
+          <button
+            onClick={() => loadStatus(currency)}
+            disabled={loading}
+            className="ml-3 -my-3 py-3 px-1 text-accent disabled:opacity-40"
+          >
+            重新整理
+          </button>
+        </p>
       </div>
 
       {error && (

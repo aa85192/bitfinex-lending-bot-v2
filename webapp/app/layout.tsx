@@ -37,7 +37,7 @@ export default function RootLayout({
         <main className="safe-x max-w-6xl mx-auto py-6 sm:py-8">
           {children}
         </main>
-        <footer className="safe-bottom mt-16">
+        <footer className="safe-bottom mt-12 pb-16 sm:pb-0">
           <div className="safe-x max-w-6xl mx-auto py-6">
             <p className="text-xs text-muted">即時狀態每 60 秒重新讀取，歷史資料每次部署更新。</p>
           </div>

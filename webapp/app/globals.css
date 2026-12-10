@@ -116,15 +116,21 @@
   }
 
   .btn {
-    @apply inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg text-sm font-medium
+    @apply inline-flex items-center justify-center gap-1.5 h-11 sm:h-8 px-4 sm:px-3 rounded-lg text-sm font-medium
       transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-40;
   }
   .btn-primary { @apply bg-ink text-bg hover:bg-ink/85; }
   .btn-secondary { @apply bg-raised text-ink border border-ink/10 hover:bg-ink/10; }
 
   .field {
-    @apply h-9 w-full rounded-lg bg-raised border border-ink/10 px-3 text-sm text-ink
+    @apply h-11 sm:h-9 w-full rounded-lg bg-raised border border-ink/10 px-3 text-sm text-ink
       placeholder:text-muted focus:outline-none focus:border-accent;
+  }
+
+  /* 手機的主要分頁列：固定在底部，拇指好按，避開 Home 條 */
+  .tabbar {
+    @apply fixed bottom-0 inset-x-0 z-20 sm:hidden bg-bg/90 backdrop-blur border-t border-ink/10;
+    padding-bottom: env(safe-area-inset-bottom);
   }
 
   .skeleton {
