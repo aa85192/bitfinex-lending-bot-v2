@@ -38,3 +38,11 @@ export function fmtDuration (ms: number): string {
   const minutes = totalMinutes % 60
   return hours === 0 ? `${minutes} 分` : `${hours} 小時 ${minutes} 分`
 }
+
+/**
+ * 統計資料的日期是 UTC，利息一天只入帳一次、利用率以整天為分母。
+ * 當天（UTC）的紀錄只是「到目前為止」的部分數字，不能拿來當摘要或畫進圖表。
+ */
+export function isPendingDay (date: string): boolean {
+  return date >= new Date().toISOString().slice(0, 10)
+}

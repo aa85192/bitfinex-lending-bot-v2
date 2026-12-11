@@ -11,7 +11,7 @@ import OffersTable from '@/components/OffersTable'
 import LendingCharts from '@/components/LendingCharts'
 import GithubActionsPanel from '@/components/GithubActionsPanel'
 import type { HistoryRecord } from '@/components/HistoryTable'
-import { fmtAmount, fmtInterest, fmtPercent, fmtTwd, monthKey } from '@/lib/format'
+import { fmtAmount, fmtInterest, fmtPercent, fmtTwd, isPendingDay, monthKey } from '@/lib/format'
 
 const STATUS_BASE = 'https://aa85192.github.io/bitfinex-lending-bot-v2/current-status'
 const HISTORY_BASE = 'https://aa85192.github.io/bitfinex-lending-bot-v2/funding-statistics-1'
@@ -97,9 +97,12 @@ export default function StatusPage () {
   }, [history])
 
   const latest = useMemo(
-    () => history.reduce<HistoryRecord | null>((m, r) => (m == null || r.date > m.date ? r : m), null),
+    () => history.filter(r => !isPendingDay(r.date)).reduce<HistoryRecord | null>((m, r) => (m == null || r.date > m.date ? r : m), null),
     [history],
   )
+
+  // 圖表只畫已結算的日子，當天（尚未結算）的部分數字會讓最新一根變成 0
+  const chartRecords = useMemo(() => history.filter(r => !isPendingDay(r.date)), [history])
 
   // USD 與 UST 都是美元計價，共用同一組美元兌台幣匯率
   const twdRate = data?.twdRate ?? null
@@ -208,7 +211,7 @@ export default function StatusPage () {
       <section>
         <h2 className="text-lg font-medium text-ink mb-4">收益圖表</h2>
         <LendingCharts
-          records={history}
+          records={chartRecords}
           loading={historyLoading}
           currency={currency}
           currentTotalAmount={totalAmount}

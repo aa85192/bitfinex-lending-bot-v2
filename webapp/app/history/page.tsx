@@ -5,7 +5,7 @@ import CurrencyTabs from '@/components/CurrencyTabs'
 import Stat from '@/components/Stat'
 import DateRangePicker from '@/components/DateRangePicker'
 import HistoryTable, { type HistoryRecord } from '@/components/HistoryTable'
-import { fmtPercent } from '@/lib/format'
+import { fmtPercent, isPendingDay } from '@/lib/format'
 
 const BASE_URL = 'https://aa85192.github.io/bitfinex-lending-bot-v2/funding-statistics-1'
 
@@ -59,7 +59,7 @@ export default function HistoryPage() {
   // APY summary — from latest record
   const latest = useMemo(() => {
     if (allData.length === 0) return null
-    return [...allData].sort((a, b) => b.date.localeCompare(a.date))[0]
+    return [...allData].filter(r => !isPendingDay(r.date)).sort((a, b) => b.date.localeCompare(a.date))[0] ?? null
   }, [allData])
 
   // YTD APY

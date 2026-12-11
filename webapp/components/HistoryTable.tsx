@@ -1,4 +1,4 @@
-import { fmtAmount, fmtPercent } from '@/lib/format'
+import { fmtAmount, fmtPercent, isPendingDay } from '@/lib/format'
 
 export interface HistoryRecord {
   date: string
@@ -36,7 +36,12 @@ export default function HistoryTable ({ records, loading }: HistoryTableProps) {
         <>
         {/* 手機：卡片清單，不用橫向捲動 */}
         <ul className="sm:hidden divide-y divide-ink/10 border-t border-ink/10 max-h-[70vh] overflow-y-auto">
-          {sorted.map(r => (
+          {sorted.map(r => isPendingDay(r.date) ? (
+            <li key={r.date} className="px-4 py-3.5">
+              <span className="num text-base text-muted">{r.date}</span>
+              <p className="mt-1 text-xs text-muted">今日尚未結算，利息入帳後才會計入</p>
+            </li>
+          ) : (
             <li key={r.date} className="px-4 py-3.5">
               <div className="flex items-baseline justify-between gap-3">
                 <span className="num text-base text-ink">{r.date}</span>
@@ -67,7 +72,12 @@ export default function HistoryTable ({ records, loading }: HistoryTableProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-ink/10">
-              {sorted.map(r => (
+              {sorted.map(r => isPendingDay(r.date) ? (
+                <tr key={r.date} className="group">
+                  <td className="td num sticky left-0 z-10 bg-surface text-muted">{r.date}</td>
+                  <td colSpan={6} className="td text-muted">今日尚未結算，利息入帳後才會計入</td>
+                </tr>
+              ) : (
                 <tr key={r.date} className="group">
                   <td className="td num sticky left-0 z-10 bg-surface text-ink group-hover:bg-raised transition-colors duration-150 ease-out">{r.date}</td>
                   <td className="td num text-right text-ink2 group-hover:bg-raised/60">{fmtAmount(r.interest, 4)}</td>
