@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import {
   autoRenewAmount,
   buildLadderChunks,
+  conservativePercentile,
   isStaleOffer,
   periodFor,
   selectReofferOffers,
@@ -134,5 +135,17 @@ describe('stepDownOffers', () => {
 
   it('maxAgeMs 為 0 代表停用', () => {
     assert.deepEqual(stepDownOffers([offer(0.0005, 500)], tiers, NOW, 0), [])
+  })
+})
+
+describe('conservativePercentile', () => {
+  const low = [candle(0.0002, 100)]
+  const high = [candle(0.0005, 100)]
+  it('取兩個視窗較低者，缺一邊時用另一邊', () => {
+    assert.equal(conservativePercentile(high, low, NOW, 0.5), 0.0002)
+    assert.equal(conservativePercentile(low, high, NOW, 0.5), 0.0002)
+    assert.equal(conservativePercentile(high, null, NOW, 0.5), 0.0005)
+    assert.equal(conservativePercentile([], high, NOW, 0.5), 0.0005)
+    assert.equal(conservativePercentile([], null, NOW, 0.5), null)
   })
 })

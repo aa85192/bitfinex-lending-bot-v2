@@ -64,6 +64,17 @@ export function weightedClosePercentile (candles: Candle[], nowTs: number, p: nu
   return pts[pts.length - 1].rate
 }
 
+/**
+ * 樣本不足時用的保守定價：同時算短視窗與長視窗的百分位，取較低者。
+ * 長視窗只用來壓住少數高價成交，不會讓利率高於短視窗；任一邊沒有成交時用另一邊。
+ */
+export function conservativePercentile (candles: Candle[], longCandles: Candle[] | null, nowTs: number, p: number): number | null {
+  const rates = [candles, longCandles ?? []]
+    .map(c => weightedClosePercentile(c, nowTs, p))
+    .filter((r): r is number => r != null)
+  return _.min(rates) ?? null
+}
+
 /** 天期：利率夠高借 120 天鎖住好價；低於 longMinRate 代表冷行情，借短天期讓資金早點回來重新定價 */
 export function periodFor (rate: number, cfg: { longMinRate: number, shortPeriod: number }): number {
   return rate >= cfg.longMinRate ? LONG_PERIOD : cfg.shortPeriod

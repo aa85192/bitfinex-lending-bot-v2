@@ -6,7 +6,7 @@ yarn tsx ./bin/funding-auto-renew-3.ts
 每個幣別的流程（processCurrency）：
 1. 定價：抓最近 24 小時 p91~p120 天期的 1 分鐘 K 線，取「收盤利率 × 成交量（有上限）× 時間權重」
    分布的第 rank 百分位當目標利率；沒有 120 天成交時退回 FRR。夾在 rateMin ~ rateMax 之間。
-   24 小時的 K 線少於 minCandles 根時，改用最近 72 小時，避免少數高價成交決定利率。
+   24 小時的 K 線少於 minCandles 根時，另算最近 72 小時，兩者取較低，避免少數高價成交拉高利率。
    不用 funding ticker 的 24h 最高（所有天期混在一起，短天期常暴衝），也不用 Funding Book（只有沒人借的掛單）。
 2. 天期：利率 ≥ longMinRate 借 120 天；否則借 shortPeriod 天，讓資金早點回來重新定價。
 3. 保留金額：帳戶總額 - reserveAmount 低於 RESERVE_MIN_LENDABLE 時暫停自動借出。
@@ -35,6 +35,7 @@ import { floatFloor8, floatFormatDecimal, floatFormatPercent, floatIsEqual, pars
 import {
   autoRenewAmount,
   buildLadderChunks,
+  conservativePercentile,
   isStaleOffer,
   LONG_PERIOD,
   OFFER_MIN_AMOUNT,
@@ -78,7 +79,7 @@ const ZodConfigCurrency = z.object({
   reserveAmount: z.coerce.number().min(0).default(0),
   // 目標利率 = 120 天市場最近 24h 加權收盤利率分布的第 rank 百分位
   rank: z.coerce.number().min(0).max(1).default(0.65),
-  // 24h 的 K 線少於此根數時改用 72h（0 = 固定 24h）
+  // 24h 的 K 線少於此根數時，取 24h 與 72h 定價的較低者（0 = 固定 24h）
   minCandles: z.coerce.number().int().min(0).default(0),
   // 掛單超過此分鐘數仍未成交就降一階（0 = 停用）
   maxOfferAgeMinutes: z.coerce.number().min(0).default(0),
@@ -196,7 +197,7 @@ async function readFundingAvailable (currency: string): Promise<number> {
 
 // ===== 市場資料 =====
 
-interface Market { frr: number, candles: Candle[], now: number }
+interface Market { frr: number, candles: Candle[], longCandles: Candle[] | null, now: number }
 
 async function fetchMarket (currency: string, minCandles: number): Promise<Market> {
   // 即時 FRR 用 funding ticker（與 Bitfinex 網頁顯示一致）；funding stats hist 是歷史快照會落後
@@ -224,20 +225,16 @@ async function fetchMarket (currency: string, minCandles: number): Promise<Marke
     timeframe: '1m',
   })
   const isValid = (c: { volume: number, high: number }): boolean => c.volume > 0 && c.high > 0
-  let windowMs = WINDOW_MS
-  let list = await fetchCandles(windowMs)
-  if (list.filter(isValid).length < minCandles) {
-    windowMs = FALLBACK_WINDOW_MS
-    list = await fetchCandles(windowMs)
-  }
+  const list = await fetchCandles(WINDOW_MS)
   const candles = list.filter(isValid)
+  const longCandles = candles.length < minCandles ? (await fetchCandles(FALLBACK_WINDOW_MS)).filter(isValid) : null
   const fmtTs = (c?: Candle): string | null => c != null ? dayjs(c.mts).utcOffset(8).format('M/D HH:mm') : null
 
   // 診斷 log：定價所用分布的各百分位，用來對照目標利率落在 120 天市場的哪個位置
   ymlDump('market', {
     candlePeriod: `p${CANDLE_PERIOD.start}~p${CANDLE_PERIOD.end}`,
     candles: `${candles.length} valid / ${list.length} raw`,
-    windowHours: windowMs / 3_600_000,
+    longWindowCandles: longCandles?.length ?? null,
     newest: fmtTs(candles[0]),
     oldest: fmtTs(candles.at(-1)),
     totalVolume: floatFormatDecimal(_.sumBy(candles, 'volume'), 2),
@@ -246,7 +243,7 @@ async function fetchMarket (currency: string, minCandles: number): Promise<Marke
       return [`p${_.round(p * 100)}`, rate != null ? rateStringify(rate) : null]
     })),
   })
-  return { frr, candles, now }
+  return { frr, candles, longCandles, now }
 }
 
 // ===== 每個幣別的處理 =====
@@ -266,8 +263,8 @@ async function processCurrency (currency: string, cfg1: ConfigCurrency, walletAv
   ymlDump('prevAutoRenew', autoRenewActive ? { ...prevAutoRenew, rateStr: rateStringify(prevAutoRenew!.rate) } : { status: false })
 
   // --- 1. 定價 ---
-  const { frr, candles, now } = await fetchMarket(currency, cfg1.minCandles)
-  const marketRate = weightedClosePercentile(candles, now, cfg1.rank)
+  const { frr, candles, longCandles, now } = await fetchMarket(currency, cfg1.minCandles)
+  const marketRate = conservativePercentile(candles, longCandles, now, cfg1.rank)
   if (_.isNil(marketRate) && !(frr > 0)) throw new SkipError(`[${currency}] no 120-day trades and no FRR, skip.`)
   const clampRate = (r: number): number => _.clamp(r, cfg1.rateMin, cfg1.rateMax)
   const finalRate = clampRate(marketRate ?? frr)
@@ -275,7 +272,7 @@ async function processCurrency (currency: string, cfg1: ConfigCurrency, walletAv
 
   // 利率階梯；殭屍掛單判斷以最上層利率為準，避免把剛掛的高階單當成殭屍單取消
   const ladderTiers = (cfg1.ladder.length > 0 ? cfg1.ladder : [{ rank: cfg1.rank, weight: 1 }])
-    .map(t => ({ ...t, rate: floatFloor8(clampRate(weightedClosePercentile(candles, now, t.rank) ?? frr)) }))
+    .map(t => ({ ...t, rate: floatFloor8(clampRate(conservativePercentile(candles, longCandles, now, t.rank) ?? frr)) }))
   const ladderTopRate = _.max([finalRate, ..._.map(ladderTiers, 'rate')])!
 
   ymlDump('pricing', {
