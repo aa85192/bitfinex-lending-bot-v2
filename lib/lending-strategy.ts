@@ -16,6 +16,8 @@ export const OFFER_MIN_AMOUNT = 150
 export const STALE_OFFER_RATIO = 1.05
 /** 單根 K 線成交量權重上限 = 成交量中位數 × 此倍數，避免單一大戶主導分布 */
 export const CANDLE_VOLUME_CAP_MULTIPLE = 10
+/** 久掛降價時，利率差距在此比例內視為同一階 */
+export const SAME_TIER_TOLERANCE = 0.005
 
 // 時間權重：以 30 分鐘為一格，最新一格 1.0，24 小時前（第 48 格）線性降到 0.85
 const BUCKET_MS = 30 * 60 * 1000
@@ -108,6 +110,27 @@ export function isStaleOffer (offer: OfferLike, ladderTopRate: number): boolean 
  */
 export function selectReofferOffers<T extends OfferLike> (offers: T[], ladderTopRate: number, splitThreshold: number): T[] {
   return offers.filter(o => isStaleOffer(o, ladderTopRate) || o.amount > splitThreshold)
+}
+
+/**
+ * 久掛降價：掛超過 maxAgeMs 仍未成交的單，改用「低於目前利率的下一階」重掛（每次只降一階）。
+ * 重掛後建立時間會更新，所以要再等 maxAgeMs 才會降下一階。
+ * 已在最低階、或剩餘金額低於最低掛單金額（取消後掛不回去）的單不動。
+ */
+export function stepDownOffers<T extends OfferLike & { mtsCreate: Date }>(
+  offers: T[],
+  tierRates: number[],
+  nowTs: number,
+  maxAgeMs: number,
+  minAmount: number = OFFER_MIN_AMOUNT,
+): Array<{ offer: T, rate: number }> {
+  if (!(maxAgeMs > 0)) return []
+  return offers.flatMap(offer => {
+    if (offer.amount < minAmount || nowTs - +offer.mtsCreate < maxAgeMs) return []
+    // 差距 0.5% 以內視為同一階，避免為了尾數差異取消重掛
+    const rate = _.max(tierRates.filter(r => r < offer.rate * (1 - SAME_TIER_TOLERANCE)))
+    return rate == null ? [] : [{ offer, rate }]
+  })
 }
 
 /**

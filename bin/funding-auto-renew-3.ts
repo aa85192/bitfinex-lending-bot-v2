@@ -6,6 +6,7 @@ yarn tsx ./bin/funding-auto-renew-3.ts
 每個幣別的流程（processCurrency）：
 1. 定價：抓最近 24 小時 p91~p120 天期的 1 分鐘 K 線，取「收盤利率 × 成交量（有上限）× 時間權重」
    分布的第 rank 百分位當目標利率；沒有 120 天成交時退回 FRR。夾在 rateMin ~ rateMax 之間。
+   24 小時的 K 線少於 minCandles 根時，改用最近 72 小時，避免少數高價成交決定利率。
    不用 funding ticker 的 24h 最高（所有天期混在一起，短天期常暴衝），也不用 Funding Book（只有沒人借的掛單）。
 2. 天期：利率 ≥ longMinRate 借 120 天；否則借 shortPeriod 天，讓資金早點回來重新定價。
 3. 保留金額：帳戶總額 - reserveAmount 低於 RESERVE_MIN_LENDABLE 時暫停自動借出。
@@ -13,6 +14,7 @@ yarn tsx ./bin/funding-auto-renew-3.ts
    之後再啟用 auto-renew 接手到期歸還的小額資金。
 5. 更新 auto-renew（Bitfinex 規定：改利率要先停用再啟用；停用不會取消既有掛單）。
 6. 取消殭屍掛單（利率 > 階梯最高 × 1.05），讓資金以新利率重掛。
+   掛超過 maxOfferAgeMinutes 仍未成交的單，降一階重掛。
 7. 發 Telegram 狀態通知（同一組借出狀態沿用同一則訊息）。
 
 設定來源：workflow 的 INPUT_AUTO_RENEW_3（YAML）＋ config/reserve-amount.json（webapp 寫入的保留金額）。
@@ -38,6 +40,7 @@ import {
   OFFER_MIN_AMOUNT,
   periodFor,
   selectReofferOffers,
+  stepDownOffers,
   weightedClosePercentile,
   type Candle,
 } from '../lib/lending-strategy.ts'
@@ -50,6 +53,7 @@ const DB_KEY = `api:wtkuo_${filename}`
 const RATE_MIN = 0.0001 // APR 3.65%
 const RESERVE_MIN_LENDABLE = 50 // Bitfinex 自動借出最小金額（USD 或等值），低於此視為保留金額已全數保留
 const WINDOW_MS = 24 * 60 * 60 * 1000
+const FALLBACK_WINDOW_MS = 3 * WINDOW_MS
 // 定價用的 K 線天期區間：對齊實際借出的 120 天（長短天期行情差很多，2~30 天中位數約 7%、91~120 天約 11%）
 const CANDLE_PERIOD = { start: 91, end: 120 }
 // 連續寫入 API 之間的間隔，避免 Bitfinex 限流
@@ -74,6 +78,10 @@ const ZodConfigCurrency = z.object({
   reserveAmount: z.coerce.number().min(0).default(0),
   // 目標利率 = 120 天市場最近 24h 加權收盤利率分布的第 rank 百分位
   rank: z.coerce.number().min(0).max(1).default(0.65),
+  // 24h 的 K 線少於此根數時改用 72h（0 = 固定 24h）
+  minCandles: z.coerce.number().int().min(0).default(0),
+  // 掛單超過此分鐘數仍未成交就降一階（0 = 停用）
+  maxOfferAgeMinutes: z.coerce.number().min(0).default(0),
   // 利率 ≥ longMinRate 借 120 天，低於則借 shortPeriod 天
   longMinRate: z.coerce.number().min(0).default(0.000219),
   shortPeriod: z.coerce.number().int().min(2).max(120).default(30),
@@ -150,16 +158,21 @@ async function enableAutoRenew (setting: AutoRenewSetting): Promise<void> {
   await scheduler.wait(API_GAP_MS)
 }
 
-interface Offer { id: number, amount: number, rate: number, period: number }
+interface Offer { id: number, amount: number, rate: number, period: number, mtsCreate: Date }
 
-// 個別取消失敗只記錄、不中斷（掛單可能剛好被借走）
-async function cancelOffers (offers: Offer[], reason: string): Promise<void> {
+// 個別取消失敗只記錄、不中斷（掛單可能剛好被借走）；回傳成功取消的單
+async function cancelOffers (offers: Offer[], reason: string): Promise<Offer[]> {
+  const cancelled: Offer[] = []
   for (const offer of offers) {
     await nonceRetry(async () => await rest.cancelFundingOffer({ id: offer.id }))
-      .then(() => loggers.log(`Cancelled ${reason} offer ${offer.id}: ${floatFormatDecimal(offer.amount, 2)} @ ${rateStringify(offer.rate)}`))
+      .then(() => {
+        cancelled.push(offer)
+        loggers.log(`Cancelled ${reason} offer ${offer.id}: ${floatFormatDecimal(offer.amount, 2)} @ ${rateStringify(offer.rate)}`)
+      })
       .catch((err: any) => loggers.error([_.set(err, 'data.offer', offer)]))
     await scheduler.wait(API_GAP_MS)
   }
+  return cancelled
 }
 
 async function submitOffer (currency: string, offer: { amount: number, rate: number, period: number }): Promise<void> {
@@ -185,7 +198,7 @@ async function readFundingAvailable (currency: string): Promise<number> {
 
 interface Market { frr: number, candles: Candle[], now: number }
 
-async function fetchMarket (currency: string): Promise<Market> {
+async function fetchMarket (currency: string, minCandles: number): Promise<Market> {
   // 即時 FRR 用 funding ticker（與 Bitfinex 網頁顯示一致）；funding stats hist 是歷史快照會落後
   const ticker = await getFundingTicker({ currency })
   const frr = ticker?.frr ?? 0
@@ -199,24 +212,32 @@ async function fetchMarket (currency: string): Promise<Market> {
 
   // 明確鎖定最近 24 小時視窗，避免 limit 跨越超過 24h
   const now = Date.now()
-  const list = await Bitfinex.v2CandlesHist({
+  const fetchCandles = async (windowMs: number) => await Bitfinex.v2CandlesHist({
     aggregation: 30,
     currency,
     limit: 10000,
     periodStart: CANDLE_PERIOD.start,
     periodEnd: CANDLE_PERIOD.end,
     sort: BitfinexSort.DESC,
-    start: new Date(now - WINDOW_MS),
+    start: new Date(now - windowMs),
     end: new Date(now),
     timeframe: '1m',
   })
-  const candles = list.filter(c => c.volume > 0 && c.high > 0)
+  const isValid = (c: { volume: number, high: number }): boolean => c.volume > 0 && c.high > 0
+  let windowMs = WINDOW_MS
+  let list = await fetchCandles(windowMs)
+  if (list.filter(isValid).length < minCandles) {
+    windowMs = FALLBACK_WINDOW_MS
+    list = await fetchCandles(windowMs)
+  }
+  const candles = list.filter(isValid)
   const fmtTs = (c?: Candle): string | null => c != null ? dayjs(c.mts).utcOffset(8).format('M/D HH:mm') : null
 
   // 診斷 log：定價所用分布的各百分位，用來對照目標利率落在 120 天市場的哪個位置
   ymlDump('market', {
     candlePeriod: `p${CANDLE_PERIOD.start}~p${CANDLE_PERIOD.end}`,
     candles: `${candles.length} valid / ${list.length} raw`,
+    windowHours: windowMs / 3_600_000,
     newest: fmtTs(candles[0]),
     oldest: fmtTs(candles.at(-1)),
     totalVolume: floatFormatDecimal(_.sumBy(candles, 'volume'), 2),
@@ -245,9 +266,9 @@ async function processCurrency (currency: string, cfg1: ConfigCurrency, walletAv
   ymlDump('prevAutoRenew', autoRenewActive ? { ...prevAutoRenew, rateStr: rateStringify(prevAutoRenew!.rate) } : { status: false })
 
   // --- 1. 定價 ---
-  const { frr, candles, now } = await fetchMarket(currency)
+  const { frr, candles, now } = await fetchMarket(currency, cfg1.minCandles)
   const marketRate = weightedClosePercentile(candles, now, cfg1.rank)
-  if (_.isNil(marketRate) && !(frr > 0)) throw new SkipError(`[${currency}] no 120-day trades in 24h and no FRR, skip.`)
+  if (_.isNil(marketRate) && !(frr > 0)) throw new SkipError(`[${currency}] no 120-day trades and no FRR, skip.`)
   const clampRate = (r: number): number => _.clamp(r, cfg1.rateMin, cfg1.rateMax)
   const finalRate = clampRate(marketRate ?? frr)
   const finalPeriod = periodFor(finalRate, cfg1)
@@ -353,9 +374,23 @@ async function processCurrency (currency: string, cfg1: ConfigCurrency, walletAv
   const staleOffers = orders.filter(o => isStaleOffer(o, ladderTopRate))
   if (staleOffers.length > 0) {
     ymlDump('staleOffers', staleOffers.map(o => ({ ..._.pick(o, ['id', 'period']), amount: floatFormatDecimal(o.amount, 2), rate: rateStringify(o.rate) })))
-    await cancelOffers(staleOffers, `stale (target ${rateStringify(finalRate)})`)
-    // 取消後資金回到可用餘額；auto-renew 此時已啟用，必須先停用再啟用才會掛出
+  }
+
+  // --- 6. 久掛降價 ---
+  const aged = stepDownOffers(_.difference(orders, staleOffers), _.map(ladderTiers, 'rate'), Date.now(), cfg1.maxOfferAgeMinutes * 60_000)
+  if (aged.length > 0) {
+    ymlDump('agedOffers', aged.map(({ offer, rate }) => ({ id: offer.id, amount: floatFormatDecimal(offer.amount, 2), from: rateStringify(offer.rate), to: rateStringify(rate) })))
+  }
+
+  if (staleOffers.length > 0 || aged.length > 0) {
+    // auto-renew 啟用中，取消後資金會立刻被整筆掛出，必須先停用，處理完再啟用
     await disableAutoRenew(currency)
+    await cancelOffers(staleOffers, `stale (target ${rateStringify(finalRate)})`)
+    const cancelled = await cancelOffers(aged.map(a => a.offer), 'aged')
+    for (const { offer, rate } of aged) {
+      if (!cancelled.includes(offer)) continue
+      await submitOffer(currency, { amount: offer.amount, rate, period: periodFor(rate, cfg1) })
+    }
     await enableAutoRenew(newAutoRenew)
   }
 

@@ -6,6 +6,7 @@ import {
   isStaleOffer,
   periodFor,
   selectReofferOffers,
+  stepDownOffers,
   timeWeight,
   weightedClosePercentile,
 } from '../lib/lending-strategy.ts'
@@ -107,5 +108,31 @@ describe('autoRenewAmount', () => {
   })
   it('剩餘低於最低可借出時暫停', () => {
     assert.equal(autoRenewAmount(10000, 9980, 0, 50), null)
+  })
+})
+
+describe('stepDownOffers', () => {
+  const tiers = [0.0002, 0.0004, 0.0005]
+  const offer = (rate: number, minutesAgo: number, amount = 1000) =>
+    ({ id: 1, amount, rate, mtsCreate: new Date(NOW - minutesAgo * 60_000) })
+  const run = (o: ReturnType<typeof offer>) => stepDownOffers([o], tiers, NOW, 90 * 60_000).map(x => x.rate)
+
+  it('超過時間只降一階', () => {
+    assert.deepEqual(run(offer(0.0005, 90)), [0.0004])
+    assert.deepEqual(run(offer(0.0004, 120)), [0.0002])
+  })
+
+  it('未到時間、已在最低階、低於最低掛單金額都不動', () => {
+    assert.deepEqual(run(offer(0.0005, 89)), [])
+    assert.deepEqual(run(offer(0.0002, 500)), [])
+    assert.deepEqual(run(offer(0.0005, 500, 100)), [])
+  })
+
+  it('尾數差異視為同一階', () => {
+    assert.deepEqual(run(offer(0.000400001, 90)), [0.0002])
+  })
+
+  it('maxAgeMs 為 0 代表停用', () => {
+    assert.deepEqual(stepDownOffers([offer(0.0005, 500)], tiers, NOW, 0), [])
   })
 })

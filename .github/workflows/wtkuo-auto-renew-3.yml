@@ -48,6 +48,10 @@ jobs:
               amount: 0
               # 單筆掛單（小額、auto-renew）利率 = 120 天市場最近 24h 加權收盤利率分布的第 rank 百分位
               rank: 0.85
+              # 24h 的 120 天 K 線少於 100 根時，改用 72h 定價
+              minCandles: 100
+              # 掛單超過 90 分鐘未成交，降一階重掛
+              maxOfferAgeMinutes: 90
               rateMin: 0.0001
               # 暴衝保險：約 22% APR，正常行情碰不到
               rateMax: 0.0006
