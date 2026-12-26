@@ -55,8 +55,8 @@ jobs:
               rateMin: 0.0001
               # 暴衝保險：約 22% APR，正常行情碰不到
               rateMax: 0.0006
-              # 利率 ≥ longMinRate（約 8% APR）借 120 天，低於借 shortPeriod 天
-              longMinRate: 0.000219
+              # 利率 ≥ longMinRate（約 18% APR）借 120 天，低於借 shortPeriod 天
+              longMinRate: 0.000493
               shortPeriod: 30
               # 可借出金額 ≥ splitThreshold 時拆成每筆最多 chunkSize 的多筆掛單
               splitThreshold: 10000
