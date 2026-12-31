@@ -232,12 +232,20 @@ function Segmented<T extends string> ({ value, options, onChange, label }: {
   )
 }
 
-function ChartCard ({ title, hint, children }: { title: string, hint?: string, children: React.ReactNode }) {
+/** 圖表卡：標題下先放這張圖要回答的那個數字（結論），再放圖；說明文字用圖中線條的顏色直接標示 */
+function ChartCard ({ title, figure, figureTone = 'text-ink', note, children }: {
+  title: string
+  figure?: string
+  figureTone?: string
+  note?: React.ReactNode
+  children: React.ReactNode
+}) {
   return (
     <section className="panel overflow-hidden">
-      <div className="px-4 sm:px-5 pt-4 pb-2 flex items-baseline justify-between gap-3">
-        <h3 className="panel-title">{title}</h3>
-        {hint && <p className="text-xs text-muted">{hint}</p>}
+      <div className="px-4 sm:px-5 pt-4 pb-3">
+        <h3 className="text-xs text-muted">{title}</h3>
+        {figure && <p className={`num text-3xl leading-tight mt-1 ${figureTone}`}>{figure}</p>}
+        {note && <p className="num text-xs text-muted mt-1">{note}</p>}
       </div>
       <div className="pb-3 pr-3">{children}</div>
     </section>
@@ -285,6 +293,9 @@ export default function LendingCharts ({ records, loading, currency, currentTota
   const isMobile = useIsMobile()
   const interval = useMemo(() => tickInterval(data.length, isMobile), [data.length, isMobile])
   const total = useMemo(() => data.reduce((s, d) => s + d.interest, 0), [data])
+  const unit = GROUPINGS.find(g => g.value === grouping)?.label ?? '日'
+  const best = useMemo(() => data.reduce<ChartPoint | null>((m, d) => (m == null || d.interest > m.interest ? d : m), null), [data])
+  const last = data.length > 0 ? data[data.length - 1] : null
 
   if (loading) {
     return <div className="space-y-6"><ChartSkeleton height={300} /><div className="grid md:grid-cols-2 gap-6"><ChartSkeleton height={200} /><ChartSkeleton height={200} /></div></div>
@@ -315,7 +326,14 @@ export default function LendingCharts ({ records, loading, currency, currentTota
       </div>
 
       {/* ── 主圖：放貸利息（整個畫面最大的圖，只有最新一根用 accent） ── */}
-      <ChartCard title={`${currency} 放貸利息`} hint={`區間合計 ${fmtInterest(total)}`}>
+      <ChartCard
+        title={`${currency} 放貸利息 · 區間合計`}
+        figure={fmtInterest(total)}
+        figureTone="text-accent"
+        note={data.length > 0 && best
+          ? `每${unit}平均 ${fmtInterest(total / data.length)} · 最高 ${fmtInterest(best.interest)}（${best.label}）· 亮色為最新一${unit}`
+          : undefined}
+      >
         <ResponsiveContainer width="100%" height={isMobile ? 240 : 320}>
           <ComposedChart data={data} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
             {grid}
@@ -331,7 +349,12 @@ export default function LendingCharts ({ records, loading, currency, currentTota
 
       {/* ── 次要圖：年化、利用率，改用折線，尺寸較小 ── */}
       <div className="grid md:grid-cols-2 gap-6">
-        <ChartCard title={`${currency} 放貸年化`} hint="借出當下／以目前總額">
+        <ChartCard
+          title={`${currency} 放貸年化 · 最新`}
+          figure={last ? fmtPercent(last.aprHistorical) : undefined}
+          figureTone="text-accent"
+          note={<><span className="text-accent">實線</span> 借出當下本金　<span>虛線</span> 以目前總額換算</>}
+        >
           <ResponsiveContainer width="100%" height={200}>
             <ComposedChart data={data} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
               {grid}
@@ -344,7 +367,11 @@ export default function LendingCharts ({ records, loading, currency, currentTota
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title={`${currency} 資金利用率`} hint="借出當下">
+        <ChartCard
+          title={`${currency} 資金利用率 · 最新`}
+          figure={last ? fmtPercent(last.utilHistorical, 1) : undefined}
+          note="借出金額 ÷ 當天總本金；接近 100% 代表幾乎沒有閒置"
+        >
           <ResponsiveContainer width="100%" height={200}>
             <ComposedChart data={data} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
               {grid}

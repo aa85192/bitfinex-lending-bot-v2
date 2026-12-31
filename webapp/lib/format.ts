@@ -46,3 +46,18 @@ export function fmtDuration (ms: number): string {
 export function isPendingDay (date: string): boolean {
   return date >= new Date().toISOString().slice(0, 10)
 }
+
+/** Bitfinex 放貸手續費（利息的 15%） */
+const LENDING_FEE = 0.15
+
+/**
+ * 依目前借出中的部位估算收益：
+ * 日利率 × 金額 加總 = 每日利息（已扣手續費）；加權年化 = 每日利息 ÷ 本金 × 365。
+ * 只是「目前部位若不變」的估計，實際入帳以歷史紀錄為準。
+ */
+export function estimateEarnings (credits: Array<{ amount: number, rate: number }>): { daily: number, apr: number } {
+  const lent = credits.reduce((s, c) => s + c.amount, 0)
+  const gross = credits.reduce((s, c) => s + c.amount * c.rate, 0)
+  const daily = gross * (1 - LENDING_FEE)
+  return { daily, apr: lent > 0 ? (daily / lent) * 365 * 100 : 0 }
+}

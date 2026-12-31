@@ -11,7 +11,7 @@ import OffersTable from '@/components/OffersTable'
 import LendingCharts from '@/components/LendingCharts'
 import GithubActionsPanel from '@/components/GithubActionsPanel'
 import type { HistoryRecord } from '@/components/HistoryTable'
-import { fmtAmount, fmtInterest, fmtPercent, fmtTwd, isPendingDay, monthKey } from '@/lib/format'
+import { estimateEarnings, fmtAmount, fmtInterest, fmtPercent, fmtTwd, isPendingDay, monthKey } from '@/lib/format'
 
 const STATUS_BASE = 'https://aa85192.github.io/bitfinex-lending-bot-v2/current-status'
 const HISTORY_BASE = 'https://aa85192.github.io/bitfinex-lending-bot-v2/funding-statistics-1'
@@ -77,6 +77,7 @@ export default function StatusPage () {
 
   const totalAmount = data?.wallet.balance ?? 0
   const creditsSum = data?.credits.reduce((s, c) => s + c.amount, 0) ?? 0
+  const estimate = useMemo(() => estimateEarnings(data?.credits ?? []), [data])
   const offersSum = data?.offers.reduce((s, o) => s + o.amount, 0) ?? 0
   // 優先用 export 輸出的 Bitfinex 真實可用餘額（availableBalance），舊資料則回退為總額相減
   const availableBalance = data?.wallet.availableBalance
@@ -161,10 +162,21 @@ export default function StatusPage () {
         </div>
         <div className="grid grid-cols-2 gap-x-6 gap-y-6 p-5 sm:p-6 border-t lg:border-t-0 lg:border-l border-ink/10 content-start">
           <Stat
+            label="預估每日利息"
+            value={loading ? null : fmtInterest(estimate.daily)}
+            note={loading ? undefined : `已扣手續費 ${toTwd(estimate.daily) ?? ''}`.trim()}
+            tone="accent"
+            title={twdTitle}
+          />
+          <Stat
+            label="目前借出年化"
+            value={loading ? null : fmtPercent(estimate.apr)}
+            note="依借出中部位加權"
+          />
+          <Stat
             label={`本月利息 · ${thisMonth.month} 月`}
             value={historyLoading ? null : fmtInterest(thisMonth.interest)}
             note={toTwd(thisMonth.interest)}
-            tone="accent"
             title={twdTitle}
           />
           <Stat
